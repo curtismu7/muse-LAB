@@ -50,6 +50,15 @@ describe('the agent page', () => {
     expect(t).toMatch(/Nothing in this mode is simulated/);
   });
 
+  it('leaves the "at <origin>" out of the REAL line when the session reports no gateway origin', async () => {
+    serve({ '/api/session': () => answer(200, { ...SESSION, mode: 'live', live: { available: true } }), '/api/info': () => answer(200, { source: 'real', realAvailable: true }) });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId('mode-modal').dataset.mode).toBe('real'));
+    const t = screen.getByTestId('mode-modal').textContent;
+    expect(t).toMatch(/through the gateway\. Nothing in this mode is simulated/);
+    expect(t).not.toMatch(/undefined/);
+  });
+
   it('Got it closes it, and it stays away after a remount in the same session', async () => {
     const { unmount } = render(<App />);
     fireEvent.click(await screen.findByTestId('mode-modal-ok'));
@@ -83,18 +92,42 @@ describe('/diagram', () => {
     expect(modal.textContent).toMatch(/This page calls no PingOne tenant and no gateway, in either mode/);
     expect(document.querySelector('aside.banner')).toBeNull();
   });
+
+  it('shows no modal until /api/info answers (no MOCK guess), then the true mode', async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    serve({ '/api/info': async () => { await held; return answer(200, { source: 'real', realAvailable: true }); } });
+    render(<Diagram />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
+    release();
+    await waitFor(() => expect(screen.getByTestId('mode-modal').dataset.mode).toBe('real'));
+  });
+
+  it('shows no modal at all when /api/info fails (an error answer, or the request itself failing)', async () => {
+    serve({ '/api/info': () => answer(500, { error: 'down' }) });
+    const first = render(<Diagram />);
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/api/info'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
+    first.unmount();
+    globalThis.fetch = vi.fn(async () => { throw new Error('network down'); });
+    render(<Diagram />);
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith('/api/info'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy();
+  });
 });
 
 describe('/connector/signin', () => {
-  it('reads MOCK until /api/info answers, then REAL when it is Real', async () => {
+  it('shows no mode modal, whatever the mode is (it would cover the Sign in and consent dialogs), and does not look the mode up', async () => {
     window.history.replaceState(null, '', '/connector/signin?flow=abc');
-    let release;
-    const held = new Promise((r) => { release = r; });
-    serve({ '/api/info': async () => { await held; return answer(200, { source: 'real', realAvailable: true }); }, '/connector/signin/config?flow=abc': () => answer(404, { error: 'unknown_flow' }) });
+    serve({ '/api/info': () => answer(200, { source: 'real', realAvailable: true }), '/connector/signin/config?flow=abc': () => answer(404, { error: 'unknown_flow' }) });
     render(<ConnectorSignIn />);
-    expect((await screen.findByTestId('mode-modal')).dataset.mode).toBe('mock');
-    release();
-    await waitFor(() => expect(screen.getByTestId('mode-modal').dataset.mode).toBe('real'));
-    expect(screen.getByTestId('mode-modal').textContent).toMatch(/talks to your configured PingOne and gateway/);
+    await screen.findByRole('alert');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
+    expect(globalThis.fetch.mock.calls.map((c) => c[0])).not.toContain('/api/info');
   });
 });

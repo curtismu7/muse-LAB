@@ -84,7 +84,7 @@ describe('page order: shell bar, then main, then the Real-or-mock modal', () => 
     await vi.waitFor(() => expect(container.querySelector('.shell-badge')?.textContent).toBe('Mock'));
   });
 
-  it('/connector/signin: bar, then the sign-in heading, also when the flow cannot be read', async () => {
+  it('/connector/signin: bar, then the sign-in heading, also when the flow cannot be read, and no mode modal', async () => {
     window.history.replaceState(null, '', '/connector/signin?flow=abc');
     serve({ '/api/info': () => answer(200, { source: 'real', realAvailable: true }), '/connector/signin/config?flow=abc': () => answer(404, { error: 'unknown_flow' }) });
     const { container } = render(<ConnectorSignIn />);
@@ -92,8 +92,8 @@ describe('page order: shell bar, then main, then the Real-or-mock modal', () => 
     const main = expectOrder(container);
     expect(main.querySelector('h1').textContent).toBe('Sign in');
     expect(main.querySelector('[role="alert"]').textContent).toBe('unknown_flow');
-    await vi.waitFor(() => expect(screen.getByTestId('mode-modal').dataset.mode).toBe('real'));
-    expect(screen.getByTestId('mode-modal').textContent).toMatch(/Nothing in this mode is simulated/);
-    expect(container.querySelector('.shell-badge').textContent).toBe('Real');
+    // No mode modal and no badge on this page (it would cover the Sign in and consent dialogs): it does not look the mode up.
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
+    expect(container.querySelector('.shell-badge')).toBeNull();
   });
 });

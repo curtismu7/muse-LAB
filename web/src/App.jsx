@@ -352,7 +352,7 @@ export default function App() {
   // The Real-or-mock modal's lines (the old banner's facts: what is simulated, hosted or local, and in Real who signs in and where the calls go).
   const modeLines = {
     mock: `PingOne sign-in, the DaVinci detection flow and Privilege are stubs in this build, and no tenant is contacted.${session.hosted ? ' This is the hosted, mock-only build.' : ' This is the local mock build.'}`,
-    real: `PingOne signs the user in (DaVinci, Protect, MFA on medium risk, consent), then Personal Agent acts on their behalf through the gateway at ${session.live?.origin}. Nothing in this mode is simulated.`,
+    real: `PingOne signs the user in (DaVinci, Protect, MFA on medium risk, consent), then Personal Agent acts on their behalf through the gateway${session.live?.origin ? ` at ${session.live.origin}` : ''}. Nothing in this mode is simulated.`,
   };
   const menu = {
     mode: { value: live ? 'real' : 'mock', onChange: setMode, realAvailable, realHint: modeInfo?.realReason },

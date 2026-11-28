@@ -28,23 +28,17 @@ function useFetchedMode(enabled) {
   return source;
 }
 
-// What the Real-or-mock modal says when a view gives no lines of its own (the connector sign-in page). Replaces the plain mode banner.
-const DEFAULT_MODE_LINES = {
-  mock: 'No PingOne tenant and no gateway is contacted in this build.',
-  real: 'This page talks to your configured PingOne and gateway. Nothing in this mode is simulated.',
-};
-
 /**
- * mode: 'mock' | 'real' | null (no badge, no lookup) | undefined (look it up). menu: the TopMenu props only the view knows
- * (mode switch, presenter, reset, version). modeLines: the view's own { mock, real } line for the modal; modeKey: its sessionStorage prefix (one per view,
- * so dismissing it on one view does not hide another view's line). A null mode shows no modal; an unknown one (still being looked up) reads as MOCK.
+ * mode: 'mock' | 'real' | null (no badge, no modal, no lookup: the connector sign-in page) | undefined (look it up). menu: the TopMenu props only the view
+ * knows (mode switch, presenter, reset, version). modeLines: the view's own { mock, real } line for the modal; modeKey: its sessionStorage prefix (one per
+ * view, so dismissing it on one view does not hide another view's line). While the lookup is still running, or if it failed, no modal shows (the mode is not known).
  */
 // The one <h1> every view renders (the page title); the bar's brand is not a heading.
 export function PageTitle({ children, className }) {
   return <h1 className={className}>{children}</h1>;
 }
 
-export default function Frame({ brand = 'Personal Agent', mode, current = null, menu = {}, modeLines = DEFAULT_MODE_LINES, modeKey = 'muse-page-mode', strip = true, mainClass = '', children }) {
+export default function Frame({ brand = 'Personal Agent', mode, current = null, menu = {}, modeLines, modeKey = 'muse-page-mode', strip = true, mainClass = '', children }) {
   const fetched = useFetchedMode(mode === undefined);
   const shownMode = mode === undefined ? fetched : mode;
   const [theme, setTheme] = useState(readTheme);
@@ -84,7 +78,7 @@ export default function Frame({ brand = 'Personal Agent', mode, current = null, 
         {strip && <ReturnLink app="muse" />}
         {children}
       </main>
-      {mode !== null && <ModeModal mode={shownMode ?? 'mock'} lines={modeLines} storageKey={modeKey} />}
+      <ModeModal mode={shownMode} lines={modeLines} storageKey={modeKey} />
     </>
   );
 }

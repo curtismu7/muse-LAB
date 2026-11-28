@@ -1,7 +1,8 @@
 import Frame, { PageTitle } from './Frame.jsx';
 import MuseFlow from './MuseFlow.jsx';
 
-const DIAGRAM_LINES = { mock: 'A walk-through of the flow. This page calls no PingOne tenant and no gateway, in either mode.', real: 'A walk-through of the flow. This page calls no PingOne tenant and no gateway, in either mode.' };
+const DIAGRAM_LINE = 'A walk-through of the flow. This page calls no PingOne tenant and no gateway, in either mode.';
+const DIAGRAM_LINES = { mock: DIAGRAM_LINE, real: DIAGRAM_LINE };
 
 // /diagram is the how-it-works diagram on its own page, public, no sign-in. The theme and text size live in the shell bar's TopMenu.
 export default function Diagram() {
