@@ -27,7 +27,7 @@ describe('the agent page', () => {
     const modal = await screen.findByTestId('mode-modal');
     expect(modal.dataset.mode).toBe('mock');
     expect(modal.textContent).toMatch(/MOCK/);
-    expect(modal.textContent).toMatch(/PingOne sign-in, the DaVinci detection flow and Privilege are stubs in this build, and no tenant is contacted/);
+    expect(modal.textContent).toMatch(/PingOne sign-in, the DaVinci detection flow, Privilege, the Authorize rules and approvals are simulated in this build, and no tenant is contacted/);
     expect(modal.textContent).toMatch(/This is the local mock build/);
     expect(document.querySelector('aside.banner')).toBeNull();
     expect(screen.queryByText(/^Simulated\. PingOne sign-in/)).toBeNull();
@@ -39,7 +39,7 @@ describe('the agent page', () => {
     expect((await screen.findByTestId('mode-modal')).textContent).toMatch(/This is the hosted, mock-only build/);
   });
 
-  it('says REAL, who signs in and where the calls go, and that nothing is simulated, when the session is live', async () => {
+  it('says REAL, who signs in, where the calls go and what is still a demo, when the session is live', async () => {
     serve({ '/api/session': () => answer(200, { ...SESSION, mode: 'live', live: { available: true, origin: 'https://gw.example' } }), '/api/info': () => answer(200, { source: 'real', realAvailable: true }) });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('mode-modal').dataset.mode).toBe('real'));
@@ -47,7 +47,8 @@ describe('the agent page', () => {
     expect(t).toMatch(/REAL/);
     expect(t).toMatch(/PingOne signs the user in \(DaVinci, Protect, MFA on medium risk, consent\)/);
     expect(t).toMatch(/through the gateway at https:\/\/gw\.example/);
-    expect(t).toMatch(/Nothing in this mode is simulated/);
+    expect(t).toMatch(/the airline behind them is a demo airline, so no real money moves/);
+    expect(t).not.toMatch(/Nothing in this mode is simulated/);
   });
 
   it('leaves the "at <origin>" out of the REAL line when the session reports no gateway origin', async () => {
@@ -55,7 +56,7 @@ describe('the agent page', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('mode-modal').dataset.mode).toBe('real'));
     const t = screen.getByTestId('mode-modal').textContent;
-    expect(t).toMatch(/through the gateway\. Nothing in this mode is simulated/);
+    expect(t).toMatch(/through the gateway\. The sign-in, the gateway calls and the rules are live/);
     expect(t).not.toMatch(/undefined/);
   });
 
