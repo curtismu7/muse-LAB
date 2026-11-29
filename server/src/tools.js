@@ -4,7 +4,7 @@ import { fareFor, flightId } from './fares.js';
 // the fine check asks whether this particular call passes the business rule.
 export const PERSONAS = {
   staff: { name: 'Alex', title: 'Staff member' },
-  finance: { name: 'Sam', title: 'Finance lead' },
+  finance: { name: 'Sam', title: 'Revenue accounting lead' },
 };
 
 export const TOOLS = {

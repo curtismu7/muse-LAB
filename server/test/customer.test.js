@@ -42,3 +42,16 @@ test('the session carries the customer config and a public workspaceId that is n
     assert.notEqual(other.workspaceId, s.workspaceId, 'each visitor gets their own workspace');
   } finally { await new Promise((r) => server.close(r)); }
 });
+
+test('the session names the default story customer (AirGuard Airlines); a bank customer file names its own provider', async () => {
+  const get = async (env) => {
+    const server = createApp(env).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try { return (await (await fetch(`http://127.0.0.1:${server.address().port}/api/session`)).json()).customer; }
+    finally { await new Promise((r) => server.close(r)); }
+  };
+  assert.equal((await get({})).provider, 'AirGuard Airlines');
+  const bank = await get({ MUSE_CUSTOMER_CONFIG: tmpFile({ vertical: 'bank' }) });
+  assert.equal(bank.provider, 'Harbor Bank');
+  assert.ok(!JSON.stringify(bank).includes('AirGuard'));
+});
