@@ -28,7 +28,7 @@ describe('the agent page', () => {
     expect(modal.dataset.mode).toBe('mock');
     expect(modal.textContent).toMatch(/MOCK/);
     expect(modal.textContent).toMatch(/PingOne sign-in, the DaVinci detection flow, Privilege, the Authorize rules and approvals are simulated in this build, and no tenant is contacted/);
-    expect(modal.textContent).toMatch(/This is the local mock build/);
+    expect(modal.textContent).toMatch(/This is the local build\./);
     expect(document.querySelector('aside.banner')).toBeNull();
     expect(screen.queryByText(/^Simulated\. PingOne sign-in/)).toBeNull();
   });
@@ -47,7 +47,7 @@ describe('the agent page', () => {
     expect(t).toMatch(/REAL/);
     expect(t).toMatch(/PingOne signs the user in \(DaVinci, Protect, MFA on medium risk, consent\)/);
     expect(t).toMatch(/through the gateway at https:\/\/gw\.example/);
-    expect(t).toMatch(/the airline behind them is a demo airline, so no real money moves/);
+    expect(t).toMatch(/The airline is a demo airline, so no real money moves/);
     expect(t).not.toMatch(/Nothing in this mode is simulated/);
   });
 
@@ -56,7 +56,7 @@ describe('the agent page', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('mode-modal').dataset.mode).toBe('real'));
     const t = screen.getByTestId('mode-modal').textContent;
-    expect(t).toMatch(/through the gateway\. The sign-in, the gateway calls and the rules are live/);
+    expect(t).toMatch(/through the gateway, with live rules\./);
     expect(t).not.toMatch(/undefined/);
   });
 

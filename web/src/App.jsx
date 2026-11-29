@@ -351,8 +351,8 @@ export default function App() {
   const live = session.mode === 'live';
   // The Real-or-mock modal's lines (the old banner's facts: what is simulated, hosted or local, and in Real who signs in and where the calls go).
   const modeLines = {
-    mock: `PingOne sign-in, the DaVinci detection flow, Privilege, the Authorize rules and approvals are simulated in this build, and no tenant is contacted.${session.hosted ? ' This is the hosted, mock-only build.' : ' This is the local mock build.'}`,
-    real: `PingOne signs the user in (DaVinci, Protect, MFA on medium risk, consent), then Personal Agent acts on their behalf through the gateway${session.live?.origin ? ` at ${session.live.origin}` : ''}. The sign-in, the gateway calls and the rules are live; the airline behind them is a demo airline, so no real money moves, and a booking that passes both rules still waits at the consent gate.`,
+    mock: `PingOne sign-in, the DaVinci detection flow, Privilege, the Authorize rules and approvals are simulated in this build, and no tenant is contacted.${session.hosted ? ' This is the hosted, mock-only build.' : ' This is the local build.'}`,
+    real: `PingOne signs the user in (DaVinci, Protect, MFA on medium risk, consent), then Personal Agent acts for them through the gateway${session.live?.origin ? ` at ${session.live.origin}` : ''}, with live rules. The airline is a demo airline, so no real money moves, and a booking that passes both rules still waits at the consent gate.`,
   };
   const menu = {
     mode: { value: live ? 'real' : 'mock', onChange: setMode, realAvailable, realHint: modeInfo?.realReason },
