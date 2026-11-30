@@ -4,7 +4,7 @@ import Frame, { PageTitle } from './Frame.jsx';
 
 // /connector/signin: where an assistant's customer lands from /connector/authorize. The sign-in runs here, in the Sign in dialog (pi.flow), not on a
 // PingOne login page. When it is done the server answers with the assistant's own redirect address, and this page opens it (that return is the OAuth
-// redirect back to the assistant, not a login redirect).
+// redirect back to the assistant, not a login redirect). No Real-or-mock modal here (mode={null}): it would cover the Sign in and consent dialogs.
 async function call(method, path, body) {
   const res = await fetch(path, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const json = await res.json().catch(() => ({}));
@@ -26,7 +26,7 @@ export default function ConnectorSignIn() {
   };
 
   return (
-    <Frame>
+    <Frame mode={null}>
       <div className="connector-signin">
         <PageTitle>Sign in</PageTitle>
         {error ? <p className="signin-error" role="alert">{error}</p>
