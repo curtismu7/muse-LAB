@@ -75,6 +75,8 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
   // Stories and branding are data (rules 10 and 12): stories.json packs and customer.config.json.
   const stories = loadStories();
   const customer = loadCustomer(env, Object.keys(stories.verticals));
+  // The customer the default story pack is about (its cast provider: AirGuard Airlines in the airline pack), so the page can name it.
+  const sessionCustomer = { ...customer, provider: renderStory(stories, customer.vertical)?.cast?.provider ?? null };
   const agent = agentConfig(env);
   const protect = createProtect(env);
   const workspaces = createWorkspaces({ max: Number(env.MUSE_MAX_WORKSPACES) || 200 });
@@ -209,7 +211,7 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
   app.get('/api/session', (req, res) => {
     const ws = req.ws;
     res.json({
-      customer,
+      customer: sessionCustomer,
       workspaceId: ws.workspaceId,
       protectMode: protect.mode,
       signedIn: Boolean(ws.user),

@@ -376,7 +376,7 @@ export default function App() {
 
       <section className="chat">
         <PageTitle>{session.customer?.brandName ?? 'Personal Agent'}</PageTitle>
-        <p className="muted">{session.customer?.agentName ?? 'Personal Agent'} is a personal agent that asks first, gets a 401, sends you to PingOne to sign in, then acts on your behalf.</p>
+        <p className="muted">{session.customer?.agentName ?? 'Personal Agent'} is a personal agent that asks first, gets a 401, sends you to PingOne to sign in, then acts on your behalf.{session.customer?.provider ? ` Here it works with ${session.customer.provider}.` : ''}</p>
 
         <ConnectMuseAi session={session} api={api} />
 
@@ -406,7 +406,7 @@ export default function App() {
             )}
             {/* ui-pattern: allow P9 this Mock-only Sign in never shows with the Real-only Sign in button in DiscoveryPanel; two components, so the checker cannot see it */}
             {session.mode !== 'live' && <button type="button" className="primary" onClick={signIn} disabled={busy}>
-              {session.picker ? 'Sign in' : 'Sign in as Sam, Finance lead (simulated)'}
+              {session.picker ? 'Sign in' : `Sign in as Sam, Revenue accounting lead${session.customer?.provider ? ` at ${session.customer.provider}` : ''} (simulated)`}
             </button>}
           </div>
         ) : (
