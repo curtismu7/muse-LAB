@@ -15,7 +15,7 @@ Muse is a mock-only personal-agent demo. Sam asks Muse (an agent) for things; Pi
 1. Muse calls `POST /api/request` with no token → **401** `invalid_token`.
 2. Muse calls `POST /api/authorize {client}`. Protect assesses the caller (`server/src/protect.js`).
 3. Person (`browser`): token issued. Agent (`muse`): `consent_required`, and the UI shows the modal ("This is a bot. Do you consent...").
-4. `POST /api/consent {client, approve}`: yes issues the token; no gives 403 and no token.
+4. `POST /api/consent {client, approve, face}`: consent is given with a simulated PingOne Recognize face check, so a token needs `approve: true` and `face: 'match'`; anything else gives 403 and no token. A MEDIUM Mock risk (`POST /api/protect-risk`) also asks a person for the face check (`status: 'face_required'`).
 5. Retry. The gateway (`server/src/gateway.js`) runs Muse-detect (burst: 7 calls in 60 s held; injected instruction blocked), Privilege coarse (persona allowlist), fine (payments over 500 held, exports over 100 rows denied, drafts over 2000 characters denied). Most restrictive wins: blocked > held > allowed.
 
 Tokens live per workspace per channel (`ws.tokens`); sign-out and reset clear them. Workspaces are per visitor (cookie `muse_ws`), capped at `MUSE_MAX_WORKSPACES`.

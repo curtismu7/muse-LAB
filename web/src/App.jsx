@@ -459,7 +459,7 @@ export default function App() {
               ))}
             </div>
 
-            {session.mode !== 'live' && (
+            {session.mode !== 'live' && session.protectMode !== 'live' && (
               <div className="callers" role="group" aria-label="Protect risk (simulated)" data-testid="risk-picker">
                 <span className="small muted" title="PingOne Protect's risk level for the next authorization. Changing it signs the callers' tokens out, so the next call asks PingOne again.">Protect risk (simulated):</span>
                 {RISKS.map((r) => (

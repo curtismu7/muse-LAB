@@ -1,7 +1,8 @@
 // PingOne Recognize, Mock: a simulated face check that approves one held call (spec docs/specs/2026-12-04-recognize.md).
-// No camera, no SDK, no network. The transaction is built on the server from the hold, never from a request. A face match
-// "signs" it, and the Mock gateway checks the signed copy against the hold with the same rules the real gateway will use:
-// every field equal, not older than APPROVAL_MAX_AGE_S, and each nonce used once.
+// No camera, no SDK, no network. The transaction is built on the server from the hold when the approval starts, never from a request.
+// A face match "signs" it, and the Mock gateway checks the signed copy against the current call (the hold id in the path, the user signed
+// in now, the hold's tool and arguments) with the same rules the real gateway will use: every field equal, not older than
+// APPROVAL_MAX_AGE_S, and each nonce used once.
 import { randomBytes } from 'node:crypto';
 import { MOCK_AGENT_CLIENT, fareFor, flightId } from './fares.js';
 
@@ -9,8 +10,9 @@ export const APPROVAL_MAX_AGE_S = 300;
 export const RECOGNIZE_SOURCE = 'PingOne Recognize (simulated)';
 const FIELDS = ['v', 'purpose', 'challengeId', 'tool', 'flight_number', 'amount', 'payee', 'sub', 'agent'];
 
-// What the face check approves for a held call. Only the details that matter for that tool.
-export function approvalTransaction({ holdId, hold, sub, now = Date.now() }) {
+// The fields an approval of this call must carry: from the hold's tool and arguments, the hold id in the request path, and the user `sub`.
+// The gateway builds this from the CURRENT request and session (sub = who is signed in now), then compares the signed approval with it.
+export function approvalFields({ holdId, hold, sub }) {
   const args = hold.args ?? {};
   const details = hold.tool === 'flights.book' ? { flight_number: flightId(args.flightId), amount: fareFor(args.flightId) }
     : hold.tool === 'payments.send' ? { payee: String(args.payee ?? '').slice(0, 80), amount: Number(args.amount) }
@@ -23,9 +25,13 @@ export function approvalTransaction({ holdId, hold, sub, now = Date.now() }) {
     ...details,
     sub,
     agent: hold.actor === 'agent' ? MOCK_AGENT_CLIENT : null,
-    iat: Math.floor(now / 1000),
-    nonce: randomBytes(12).toString('hex'),
   };
+}
+
+// What the face check is asked to sign, issued when the approval STARTS (not when the call was held): the fields for the user the call was
+// held for, a fresh issue time and a fresh nonce. A hold can wait any length of time; each approval attempt has its own 300 s window.
+export function approvalTransaction({ holdId, hold, sub, now = Date.now() }) {
+  return { ...approvalFields({ holdId, hold, sub }), iat: Math.floor(now / 1000), nonce: randomBytes(12).toString('hex') };
 }
 
 // The simulated face check. A match returns the transaction it signed; no match returns nothing to present.
@@ -33,7 +39,8 @@ export function simulatedFaceCheck(transaction, { match }) {
   return match === true ? { simulated: true, match: true, signed: { ...transaction } } : { simulated: true, match: false, signed: null };
 }
 
-// The gateway's check of a presented approval against the hold it claims to approve. Never throws.
+// The gateway's check of a presented approval. `expected` is approvalFields() for the current request and session plus the nonce the gateway
+// issued for this attempt; `signed` is what the face check signed. Never throws.
 export function checkApproval(signed, expected, { now = Date.now(), used = new Set() } = {}) {
   if (!signed || typeof signed !== 'object') return { ok: false, field: 'approval', reason: 'no approval was presented' };
   for (const f of FIELDS) {

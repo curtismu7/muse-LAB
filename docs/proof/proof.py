@@ -43,7 +43,7 @@ with sync_playwright() as p:
     set_theme(page, 'dark'); shot(page.locator('[data-testid=scenario-table]'), 'scenarios-mock-dark'); set_theme(page, 'light')
     # a row still runs (same ids, Mock engine)
     page.locator('[data-testid=run-3]').click()
-    page.get_by_role('button', name='Yes, I consent').click(timeout=10000)
+    page.get_by_role('button', name='Face matches (simulated)').click(timeout=10000)  # consent is given with a simulated face check
     page.wait_for_selector('[data-testid=booking-banner]', timeout=10000)
     check('mock: row 3 (London $620 agent) still denied by your rule', 'booking stopped' in page.locator('[data-testid=booking-headline]').inner_text().lower() or page.locator('[data-testid=booking-banner]').get_attribute('data-status') == 'denied', page.locator('[data-testid=booking-banner]').inner_text())
     # chat natural phrases (signed in by the run above)

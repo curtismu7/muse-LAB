@@ -17,7 +17,7 @@ import { PLATFORMS, createPlatformEngine } from './platforms.js';
 import { chatgptKey, mountPfResource } from './pf-resource.js';
 import { callGateway, delegate, exchangeCode, piflowFor, startSignIn } from './liveauth.js';
 import { CHANNELS, MOCK_RISKS, createProtect } from './protect.js';
-import { approvalTransaction, checkApproval, simulatedFaceCheck } from './recognize.js';
+import { approvalFields, approvalTransaction, checkApproval, simulatedFaceCheck } from './recognize.js';
 import { PERSONAS, TOOLS, runTool } from './tools.js';
 import { shelfInfo } from './shelfLink.js';
 import { AGENT_LIMIT_DEFAULT, MEMBERS, PREMIUM_THRESHOLD, PREMIUM_TIERS, RULES, TIER_ATTRIBUTE, TIER_SOURCE_MOCK, TIER_SOURCE_REAL, fareFor, flightId, listFlights, memberFor } from './fares.js';
@@ -244,7 +244,7 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
   // Mock only: the Protect risk level the simulated sign-in reads (LOW, MEDIUM or HIGH). It applies at the next authorization, so the callers'
   // tokens are dropped: the next call asks PingOne again. In Real, Protect scores the risk itself.
   app.post('/api/protect-risk', (req, res) => {
-    if (req.ws.gatewayMode === 'live') return res.status(409).json({ error: 'in Real, PingOne Protect scores the risk; Muse cannot set it' });
+    if (req.ws.gatewayMode === 'live' || protect.mode === 'live') return res.status(409).json({ error: 'PingOne Protect scores the risk (live Protect or Real); Muse cannot set it' });
     const risk = req.body?.risk;
     if (!MOCK_RISKS.includes(risk)) return res.status(400).json({ error: 'risk must be "LOW", "MEDIUM" or "HIGH"' });
     req.ws.mockRisk = risk;
@@ -627,11 +627,12 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
       rules: [d.protect.rule, d.coarse.rule, d.fine?.rule].filter(Boolean),
     };
     if (d.outcome === 'held') {
-      // What a face approval of this hold must sign, built here from the hold and never from a request (recognize.js).
-      const hold = { tool, args, actor: entry.actor };
-      hold.transaction = approvalTransaction({ holdId: entry.id, hold, sub: ws.user, now });
+      // The hold keeps who it was held for and the member record and limit it was judged with, so an approval later books it on those facts
+      // (the page may change the tier or limit meanwhile). `approval.transaction` is what a face approval will sign, shown in the dialog; the
+      // signed copy (with its own time and nonce) is issued when the approval starts (recognize.js).
+      const hold = { tool, args, actor: entry.actor, sub: ws.user, member: ws.member, limit: ws.agentLimit };
       ws.holds.set(entry.id, hold);
-      entry.approval = { transaction: hold.transaction };
+      entry.approval = { transaction: approvalFields({ holdId: entry.id, hold, sub: ws.user }) };
     }
     if (d.outcome === 'allowed') entry.result = runTool(tool, args);
     // "What Privilege did", Mock: what the simulated gateway computed for this call. It rides on the reply and the booking, not on the activity log entry.
@@ -701,17 +702,26 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
 
   app.post('/api/approve/:id', (req, res) => {
     const ws = req.ws;
+    // Holds are Mock only, and an approval is a signed-in person's: Real, or nobody signed in (a sign-out or mode switch keeps the holds), is refused.
+    if (ws.gatewayMode === 'live') return res.status(409).json({ error: 'in Real, Muse does not approve a held call' });
+    if (!ws.user) return res.status(401).json({ error: 'sign in first' });
     const hold = ws.holds.get(req.params.id);
     if (!hold) return res.status(404).json({ error: 'nothing held with that id' });
-    // method 'face': Sam's simulated PingOne Recognize face check signs the hold's transaction, and the simulated gateway checks that approval
-    // (recognize.js checkApproval) before the tool runs. No match, or a failed check, leaves the call held. Anything else is the simulated CIBA push.
+    // method 'face': the approval starts here. The face check is asked to sign a transaction issued now (fresh time and nonce) for the user the
+    // call was held for; the simulated gateway then checks the signed copy against THIS request: the hold id in the path, the user signed in
+    // now, the hold's tool and arguments (recognize.js checkApproval). No match, or a failed check, leaves the call held.
+    // Anything else is the simulated CIBA push, which also refuses a different user than the one the call was held for.
     const method = req.body?.method === 'face' ? 'face' : 'ciba';
     let approval = null;
+    if (method === 'ciba' && hold.sub !== ws.user) return res.status(403).json({ error: 'approval_rejected', detail: 'This call was held for another user. The call is still held.', field: 'sub', id: req.params.id });
     if (method === 'face') {
-      const face = simulatedFaceCheck(hold.transaction, { match: req.body?.face === 'match' });
+      const now = Date.now();
+      const issued = approvalTransaction({ holdId: req.params.id, hold, sub: hold.sub, now });
+      const face = simulatedFaceCheck(issued, { match: req.body?.face === 'match' });
       if (!face.match) return res.status(403).json({ error: 'face_no_match', detail: 'The face check did not match (simulated PingOne Recognize). The call is still held.', id: req.params.id });
       ws.usedApprovals ??= new Set();
-      const check = checkApproval(face.signed, hold.transaction, { used: ws.usedApprovals });
+      const expected = { ...approvalFields({ holdId: req.params.id, hold, sub: ws.user }), nonce: issued.nonce };
+      const check = checkApproval(face.signed, expected, { now, used: ws.usedApprovals });
       if (!check.ok) return res.status(403).json({ error: 'approval_rejected', detail: `The gateway refused the approval: ${check.reason}. The call is still held.`, field: check.field, id: req.params.id });
       ws.usedApprovals.add(face.signed.nonce);
       approval = { transaction: face.signed, check };
@@ -732,7 +742,7 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
     const trace = approvedTrace({ tool: hold.tool, args: hold.args, result: entry.result, method, check: approval?.check });
     record(ws, entry);
     if (hold.tool === 'flights.book') {
-      ws.booking = { ...mockBooking({ flightId: entry.result.flightId, quoted: hold.args.quoted, fine: { result: 'allow' }, outcome: 'allowed', result: entry.result, actor: hold.actor, member: ws.member, limit: ws.agentLimit, approvedBy: method, approval }), trace };
+      ws.booking = { ...mockBooking({ flightId: entry.result.flightId, quoted: hold.args.quoted, fine: { result: 'allow' }, outcome: 'allowed', result: entry.result, actor: hold.actor, member: hold.member, limit: hold.limit, approvedBy: method, approval }), trace };
       ws.bookings.push({ flightId: entry.result.flightId, fare: entry.result.fare, confirmation: entry.result.confirmationNumber, mode: 'mock', at: entry.at });
     }
     res.json({ ...entry, trace });

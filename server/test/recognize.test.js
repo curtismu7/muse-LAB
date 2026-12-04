@@ -152,6 +152,74 @@ test('Mock: a person booking directly is not held, and the face approval makes n
   } finally { await app.close(); }
 });
 
+// ---- review fixes (2026-12-04): each of these failed before its fix ---------------------------------------------------
+test('Mock: a hold that waited longer than 300 s can still be approved with a face (the approval is issued when it starts)', async (t) => {
+  const app = await boot();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    const { v, r } = await heldBooking(app.base);
+    t.mock.timers.tick(6 * 60 * 1000);
+    const ok = await v.post(`/api/approve/${r.json.id}`, { method: 'face', face: 'match' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.json));
+    assert.equal(ok.json.outcome, 'approved');
+  } finally { t.mock.timers.reset(); await app.close(); }
+});
+
+test('Mock: an approved booking is booked on the tier and limit it was held under, not on what the page changed them to', async () => {
+  const app = await boot();
+  try {
+    const { v, r } = await heldBooking(app.base);
+    assert.equal((await v.post('/api/booking/tier', { member: 'premium', limit: 250 })).status, 200);
+    await v.post(`/api/approve/${r.json.id}`, { method: 'face', face: 'match' });
+    const s = (await v.get('/api/session')).json;
+    assert.equal(s.booking.status, 'booked');
+    assert.equal(s.booking.facts.agentSpendLimit, 500, 'the limit the hold was judged with');
+    assert.equal(s.booking.facts.memberTier, 'Premier Silver', 'the tier the hold was judged with');
+    assert.equal(s.booking.attributes.AgentSpendLimit, 500);
+    assert.match(s.booking.hops[1].summary, /agent spend limit \$500/);
+  } finally { await app.close(); }
+});
+
+test('Mock: nobody signed in cannot approve (either way); signing back in can', async () => {
+  const app = await boot();
+  try {
+    const { v, r } = await heldBooking(app.base);
+    await v.post('/api/signout');
+    assert.equal((await v.post(`/api/approve/${r.json.id}`, { method: 'face', face: 'match' })).status, 401);
+    assert.equal((await v.post(`/api/approve/${r.json.id}`)).status, 401);
+    await v.post('/api/signin');
+    assert.equal((await v.post(`/api/approve/${r.json.id}`, { method: 'face', face: 'match' })).json.outcome, 'approved');
+  } finally { await app.close(); }
+});
+
+test('Mock: the gateway checks the approval against who is signed in now: another user is refused on the sub field, by face or by phone', async () => {
+  const app = await boot({ IDP: 'mock', ALLOW_MOCK_SIGNIN: '1' });
+  try {
+    const v = visitor(app.base);
+    await v.post('/api/signin', { persona: 'finance' });
+    await v.post('/api/authorize', { client: 'browser' });
+    const r = await v.post('/api/request', { tool: 'payments.send', args: { payee: 'Acme', amount: 800 }, via: 'browser' });
+    assert.equal(r.json.outcome, 'held');
+    await v.post('/api/signout');
+    await v.post('/api/signin', { persona: 'staff' });
+    const face = await v.post(`/api/approve/${r.json.id}`, { method: 'face', face: 'match' });
+    assert.deepEqual([face.status, face.json.error, face.json.field], [403, 'approval_rejected', 'sub']);
+    const phone = await v.post(`/api/approve/${r.json.id}`);
+    assert.deepEqual([phone.status, phone.json.field], [403, 'sub']);
+    assert.deepEqual((await v.get('/api/session')).json.held, [r.json.id], 'still held');
+  } finally { await app.close(); }
+});
+
+test('/api/protect-risk is refused with live Protect, where the picker has no effect', async () => {
+  const app = await boot({ PROTECT_MODE: 'live', PROTECT_FLOW_URL: 'https://flow.example/start', PROTECT_API_KEY: 'k', PROTECT_RISK_POLICY_ID: 'policy-1' });
+  try {
+    const v = visitor(app.base);
+    assert.equal((await v.get('/api/session')).json.protectMode, 'live');
+    assert.equal((await v.post('/api/protect-risk', { risk: 'HIGH' })).status, 409);
+    assert.equal((await v.get('/api/session')).json.mockRisk, 'LOW');
+  } finally { await app.close(); }
+});
+
 // ---- the sign-in: Protect risk and the face step ------------------------------------------------------------------------
 test('Mock Protect: LOW as before, MEDIUM asks for a face check, HIGH blocks; anything else is LOW', () => {
   assert.equal(assessCaller('browser').face, undefined);
