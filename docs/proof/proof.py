@@ -102,10 +102,10 @@ with sync_playwright() as p:
     shot(card, 'connect-real-local-light')
     set_theme(page, 'dark'); shot(card, 'connect-real-local-dark')
     set_theme(page, 'light')
-    # toggle to Mock: card says not enabled
-    page.locator('[data-testid=mode-mock]').click(); page.wait_for_selector('[data-testid=connect-muse-off]')
+    # toggle to Mock (the shared header's Mock/Real select): card says not enabled
+    page.locator('[data-testid=mode-select]').select_option('mock'); page.wait_for_selector('[data-testid=connect-muse-off]')
     check('real->mock toggle: card switches to the not-enabled line', 'not enabled in Mock mode' in page.locator('[data-testid=connect-muse]').inner_text())
-    page.locator('[data-testid=mode-real]').click(); page.wait_for_selector('[data-testid=cm-url-value]')
+    page.locator('[data-testid=mode-select]').select_option('real'); page.wait_for_selector('[data-testid=cm-url-value]')
     check('mock->real toggle: card is back', page.locator('[data-testid=cm-url-value]').is_visible())
 
     # ---- Real, public address ----
