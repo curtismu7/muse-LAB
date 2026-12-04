@@ -73,7 +73,11 @@ describe('the agent page', () => {
   it('Escape closes it', async () => {
     render(<App />);
     await screen.findByTestId('mode-modal');
-    fireEvent.keyDown(screen.getByTestId('mode-modal-ok'), { key: 'Escape' });
+    // The modal's Escape listener is attached in an effect, which can run after the modal is in the DOM (findBy resolves on the DOM change).
+    // That effect focuses the button first, so focus on it means the listener is there; pressing Escape earlier flaked on CI (2026-12-04).
+    const ok = screen.getByTestId('mode-modal-ok');
+    await waitFor(() => expect(document.activeElement).toBe(ok));
+    fireEvent.keyDown(ok, { key: 'Escape' });
     expect(screen.queryByTestId('mode-modal')).toBeNull();
   });
 
