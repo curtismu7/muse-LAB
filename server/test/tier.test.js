@@ -486,7 +486,7 @@ test('the mock decision follows the card: Silver denies the $940 direct booking,
   try {
     await a.call('POST', '/api/signin', {});
     const au = await a.call('POST', '/api/authorize', { client: 'browser' });
-    if (au.j.status === 'consent_required') await a.call('POST', '/api/consent', { client: 'browser', approve: true });
+    if (au.j.status === 'consent_required') await a.call('POST', '/api/consent', { client: 'browser', approve: true, face: 'match' });
     const book = async () => (await a.call('POST', '/api/request', { tool: 'flights.book', args: { flightId: 'SH107' }, via: 'browser' })).j;
     await a.call('POST', '/api/booking/tier', { member: 'standard' });
     const silver = await book();

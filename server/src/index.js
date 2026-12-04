@@ -16,7 +16,8 @@ import { loadCustomer } from './customer.js';
 import { PLATFORMS, createPlatformEngine } from './platforms.js';
 import { chatgptKey, mountPfResource } from './pf-resource.js';
 import { callGateway, delegate, exchangeCode, piflowFor, startSignIn } from './liveauth.js';
-import { CHANNELS, createProtect } from './protect.js';
+import { CHANNELS, MOCK_RISKS, createProtect } from './protect.js';
+import { approvalTransaction, checkApproval, simulatedFaceCheck } from './recognize.js';
 import { PERSONAS, TOOLS, runTool } from './tools.js';
 import { shelfInfo } from './shelfLink.js';
 import { AGENT_LIMIT_DEFAULT, MEMBERS, PREMIUM_THRESHOLD, PREMIUM_TIERS, RULES, TIER_ATTRIBUTE, TIER_SOURCE_MOCK, TIER_SOURCE_REAL, fareFor, flightId, listFlights, memberFor } from './fares.js';
@@ -236,7 +237,20 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
       booking: ws.booking ?? null,
       bookings: ws.bookings ?? [],
       held: [...ws.holds.keys()],
+      mockRisk: ws.mockRisk ?? 'LOW',
     });
+  });
+
+  // Mock only: the Protect risk level the simulated sign-in reads (LOW, MEDIUM or HIGH). It applies at the next authorization, so the callers'
+  // tokens are dropped: the next call asks PingOne again. In Real, Protect scores the risk itself.
+  app.post('/api/protect-risk', (req, res) => {
+    if (req.ws.gatewayMode === 'live') return res.status(409).json({ error: 'in Real, PingOne Protect scores the risk; Muse cannot set it' });
+    const risk = req.body?.risk;
+    if (!MOCK_RISKS.includes(risk)) return res.status(400).json({ error: 'risk must be "LOW", "MEDIUM" or "HIGH"' });
+    req.ws.mockRisk = risk;
+    req.ws.tokens = {};
+    req.ws.pending = {};
+    res.json({ mockRisk: risk });
   });
 
   // Real or fake gateway. Live is refused unless the owner enabled it for this run, and never on the hosted build.
@@ -340,7 +354,7 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
     res.json(ws.discovery);
   });
 
-  const clearLive = (ws) => { ws.liveClient = null; ws.liveToken = null; ws.liveClaims = null; ws.liveSteps = []; ws.liveError = null; ws.liveAsk = null; ws.liveAnswer = null; ws.userLogin = null; ws.assistant = null; ws.booking = null; ws.bookings = []; ws.member = 'standard'; ws.agentLimit = null; ws.userToken = null; ws.liveTrace = null; };
+  const clearLive = (ws) => { ws.liveClient = null; ws.liveToken = null; ws.liveClaims = null; ws.liveSteps = []; ws.liveError = null; ws.liveAsk = null; ws.liveAnswer = null; ws.userLogin = null; ws.assistant = null; ws.booking = null; ws.bookings = []; ws.member = 'standard'; ws.agentLimit = null; ws.userToken = null; ws.liveTrace = null; ws.mockRisk = 'LOW'; };
   // The tool result comes back as MCP text content holding JSON; Personal Agent reads the points out of it.
   const answerFrom = (steps) => {
     const r = steps.find((x) => x.n === 9)?.response;
@@ -612,7 +626,13 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
       signals: [...d.protect.signals, ...d.detect.signals],
       rules: [d.protect.rule, d.coarse.rule, d.fine?.rule].filter(Boolean),
     };
-    if (d.outcome === 'held') ws.holds.set(entry.id, { tool, args, actor: entry.actor });
+    if (d.outcome === 'held') {
+      // What a face approval of this hold must sign, built here from the hold and never from a request (recognize.js).
+      const hold = { tool, args, actor: entry.actor };
+      hold.transaction = approvalTransaction({ holdId: entry.id, hold, sub: ws.user, now });
+      ws.holds.set(entry.id, hold);
+      entry.approval = { transaction: hold.transaction };
+    }
     if (d.outcome === 'allowed') entry.result = runTool(tool, args);
     // "What Privilege did", Mock: what the simulated gateway computed for this call. It rides on the reply and the booking, not on the activity log entry.
     const authorizeFor = tool === 'flights.book' ? mockAuthorize({ flightId: flightId(args.flightId), fine: d.fine, actor: d.protect.actor, member: ws.member, limit: ws.agentLimit }) : null;
@@ -620,7 +640,7 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
     if (tool === 'flights.book') {
       // The Authorize rule's stand-in: it saw the catalogue fare, not the quote. A stopped booking never reaches runTool, so the ledger stays empty.
       entry.authorize = authorizeFor;
-      ws.booking = { ...mockBooking({ flightId: flightId(args.flightId), quoted: args.quoted, fine: d.fine, outcome: d.outcome, rules: entry.rules, result: entry.result, actor: d.protect.actor, member: ws.member, limit: ws.agentLimit }), trace };
+      ws.booking = { ...mockBooking({ flightId: flightId(args.flightId), quoted: args.quoted, fine: d.fine, outcome: d.outcome, rules: entry.rules, result: entry.result, actor: d.protect.actor, member: ws.member, limit: ws.agentLimit, holdId: d.outcome === 'held' ? entry.id : null }), trace, ...(entry.approval ? { approval: entry.approval } : {}) };
       if (d.outcome === 'allowed') ws.bookings.push({ flightId: entry.result.flightId, fare: entry.result.fare, confirmation: entry.result.confirmationNumber, mode: 'mock', at: entry.at });
     }
     record(ws, entry);
@@ -640,9 +660,15 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
       'PingOne has Sam signed in (simulated)',
       'PingOne runs the DaVinci flow, which calls Protect',
     ];
-    const verdict = await protect.assess(client, { userName: ws.user, sessionId: createHash('sha256').update(ws.id).digest('hex').slice(0, 16) });
+    const verdict = await protect.assess(client, { userName: ws.user, sessionId: createHash('sha256').update(ws.id).digest('hex').slice(0, 16), risk: ws.mockRisk });
     steps.push(verdict.rule);
     if (verdict.deny) return res.status(403).json({ status: 'denied', steps, signals: verdict.signals });
+    if (verdict.actor === 'human' && verdict.face) {
+      // Mock MEDIUM risk: a step-up with a face check (simulated PingOne Recognize) instead of a block. /api/consent takes the answer.
+      ws.pending[client] = verdict;
+      steps.push('PingOne asks Sam for a face check before it issues the token');
+      return res.json({ status: 'face_required', actor: 'human', steps, signals: verdict.signals, prompt: 'Protect rated this sign-in MEDIUM risk. Confirm it is you with a face check.' });
+    }
     if (verdict.actor === 'human') {
       ws.tokens[client] = { protect: verdict };
       steps.push('Not Personal Agent, so PingOne assumes a person and issues the token');
@@ -666,14 +692,30 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
     if (!verdict) return res.status(404).json({ error: 'no consent is pending for that caller' });
     delete ws.pending[client];
     if (req.body?.approve !== true) return res.status(403).json({ status: 'denied', steps: ['Sam declined. No token was issued'] });
+    // Consent for the agent, and a MEDIUM-risk step-up, are given with a face check (simulated PingOne Recognize). No match, no token.
+    if (req.body?.face !== 'match') return res.status(403).json({ status: 'denied', steps: ['The face check did not match (simulated PingOne Recognize). No token was issued'] });
     ws.tokens[client] = { protect: verdict };
-    res.json({ status: 'issued', actor: 'agent', steps: ['Sam consented (simulated)', 'PingOne issues the token to Personal Agent'] });
+    if (verdict.actor === 'human') return res.json({ status: 'issued', actor: 'human', steps: ['Sam passed a face check (simulated PingOne Recognize)', 'PingOne issues the token to Sam in the browser'] });
+    res.json({ status: 'issued', actor: 'agent', steps: ['Sam consented with a face check (simulated PingOne Recognize)', 'PingOne issues the token to Personal Agent'] });
   });
 
   app.post('/api/approve/:id', (req, res) => {
     const ws = req.ws;
     const hold = ws.holds.get(req.params.id);
     if (!hold) return res.status(404).json({ error: 'nothing held with that id' });
+    // method 'face': Sam's simulated PingOne Recognize face check signs the hold's transaction, and the simulated gateway checks that approval
+    // (recognize.js checkApproval) before the tool runs. No match, or a failed check, leaves the call held. Anything else is the simulated CIBA push.
+    const method = req.body?.method === 'face' ? 'face' : 'ciba';
+    let approval = null;
+    if (method === 'face') {
+      const face = simulatedFaceCheck(hold.transaction, { match: req.body?.face === 'match' });
+      if (!face.match) return res.status(403).json({ error: 'face_no_match', detail: 'The face check did not match (simulated PingOne Recognize). The call is still held.', id: req.params.id });
+      ws.usedApprovals ??= new Set();
+      const check = checkApproval(face.signed, hold.transaction, { used: ws.usedApprovals });
+      if (!check.ok) return res.status(403).json({ error: 'approval_rejected', detail: `The gateway refused the approval: ${check.reason}. The call is still held.`, field: check.field, id: req.params.id });
+      ws.usedApprovals.add(face.signed.nonce);
+      approval = { transaction: face.signed, check };
+    }
     ws.holds.delete(req.params.id);
     const entry = {
       id: req.params.id,
@@ -683,13 +725,14 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
       actor: hold.actor,
       outcome: 'approved',
       signals: [],
-      rules: ['A person approved this call (simulated CIBA)'],
+      rules: [method === 'face' ? `Sam approved this call with a face check (simulated PingOne Recognize); the gateway checked the approval: ${approval.check.reason}` : 'A person approved this call (simulated CIBA)'],
       result: runTool(hold.tool, hold.args),
+      approvedBy: method,
     };
-    const trace = approvedTrace({ tool: hold.tool, args: hold.args, result: entry.result });
+    const trace = approvedTrace({ tool: hold.tool, args: hold.args, result: entry.result, method, check: approval?.check });
     record(ws, entry);
     if (hold.tool === 'flights.book') {
-      ws.booking = { ...mockBooking({ flightId: entry.result.flightId, quoted: hold.args.quoted, fine: { result: 'allow' }, outcome: 'allowed', result: entry.result, actor: hold.actor, member: ws.member, limit: ws.agentLimit }), trace };
+      ws.booking = { ...mockBooking({ flightId: entry.result.flightId, quoted: hold.args.quoted, fine: { result: 'allow' }, outcome: 'allowed', result: entry.result, actor: hold.actor, member: ws.member, limit: ws.agentLimit, approvedBy: method, approval }), trace };
       ws.bookings.push({ flightId: entry.result.flightId, fare: entry.result.fare, confirmation: entry.result.confirmationNumber, mode: 'mock', at: entry.at });
     }
     res.json({ ...entry, trace });

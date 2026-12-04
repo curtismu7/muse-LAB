@@ -5,6 +5,7 @@
 // Real reads them from what the gateway actually answered, and says "not reported" for anything it did not send.
 // The member tier is not the gateway's to send: PingOne Authorize reads it from the PingOne user (attribute airlineMemberTier). Muse only
 // shows it when the answer happens to carry it, always with that source, and says "not reported to Muse" when it does not.
+import { RECOGNIZE_SOURCE } from './recognize.js';
 import { BOOKING_CONTEXT, BOOKING_TOOL_NAME, MOCK_AGENT_CLIENT, PREMIUM_THRESHOLD, RULES, RULE_BY_CODE, TIER_ATTRIBUTE, TIER_SOURCE_MOCK, TIER_SOURCE_REAL, evaluateBooking, fareFor, isPremium, mockMember, tierLabel } from './fares.js';
 
 export const bookingTool = (env = {}) => String(env.MUSE_BOOKING_TOOL || BOOKING_TOOL_NAME);
@@ -136,28 +137,48 @@ export function mockAuthorize({ flightId, fine, actor = 'agent', member = 'stand
   };
 }
 
-export function mockBooking({ flightId, quoted, fine, outcome, rules = [], result = null, actor = 'agent', member = 'standard', limit, tool = BOOKING_TOOL_NAME }) {
+// A held booking a person released: how they approved it, then (for a face check) what the gateway checked before the tool ran.
+function approvalHops({ approvedBy, approval, confirmation }) {
+  if (approvedBy !== 'face') return [hop(6, 'Sam', 'Agent Gateway', 'Sam approves on the phone', `Simulated CIBA: Sam approved the held booking, then the tool ran. Booked: ${confirmation}.`, 'ok', { approval: 'ciba' }, true)];
+  const t = approval?.transaction ?? {};
+  return [
+    hop(6, 'Sam', 'PingOne Recognize', 'Sam approves with a face check', `${RECOGNIZE_SOURCE}: no camera is used. The face match signs this booking: ${t.flight_number} for $${t.amount}, agent ${t.agent}, hold ${String(t.challengeId ?? '').slice(0, 8)}.`, 'ok', { signed: t }, true),
+    hop(7, 'Muse', 'Agent Gateway', 'The gateway checks the approval', `Approval accepted: ${approval?.check?.reason ?? 'checked'}. The tool ran. Booked: ${confirmation}.`, 'ok', { check: approval?.check ?? null }, true),
+  ];
+}
+
+// holdId: the held call's id (a consent-gate hold can be approved). approvedBy: 'ciba' or 'face' when a person released the hold; approval: the
+// face check's transaction and the gateway's check of it (recognize.js), shown as extra hops.
+export function mockBooking({ flightId, quoted, fine, outcome, rules = [], result = null, actor = 'agent', member = 'standard', limit, tool = BOOKING_TOOL_NAME, holdId = null, approvedBy = null, approval = null }) {
   const fare = fareFor(flightId);
   const m = mockMember(member, limit);
   const q = Number.isFinite(Number(quoted)) && Number(quoted) > 0 ? Number(quoted) : fare ?? 0;
   const unknown = fare === null;
-  const status = outcome === 'allowed' ? 'booked' : outcome === 'held' ? 'held' : 'denied';
+  const status = outcome === 'allowed' ? 'booked' : outcome === 'held' ? (fine?.consent ? 'consent_pending' : 'held') : 'denied';
   const az = fine && !unknown ? mockAuthorize({ flightId, fine, actor, member, limit, tool }) : null;
   const rulesDenied = (fine?.rules ?? []).map((r) => deniedRule(r, { fare, limit: m.agentSpendLimit, tier: tierLabel(m) }, r.message));
   const reason = fine?.result === 'deny' ? fine.rule : (rules.find(Boolean) ?? 'Blocked');
   const confirmation = result?.confirmationNumber;
   const w = words(status, { flightId, fare, confirmation, reason, rulesDenied, limit: m.agentSpendLimit, tier: tierLabel(m) });
   const decision = fine && !unknown ? (fine.result === 'deny' ? 'DENY' : 'PERMIT') : null;
-  const resultNote = status === 'booked' ? `Booked: ${confirmation}.` : status === 'held' ? 'Held for approval. Nothing was booked yet.' : `Stopped. The tool did not run. ${reason}`;
+  const resultNote = status === 'booked' ? `Booked: ${confirmation}.` : status === 'consent_pending' ? 'HTTP 428 (simulated): a person must approve. Nothing was booked yet.' : status === 'held' ? 'Held for approval. Nothing was booked yet.' : `Stopped. The tool did not run. ${reason}`;
   const hops = buildHops({
     simulated: true, tool, flightId, quoted: q, actor, fareUsed: fare ?? undefined, stoppedAt: unknown ? 2 : undefined, stopNote: unknown ? `${flightId} has no fare in the catalogue, so the gateway stops here.` : undefined,
     facts: { memberTier: tierLabel(m), tierSource: TIER_SOURCE_MOCK, agentSpendLimit: m.agentSpendLimit, profileSource: 'mock' },
     attributes: az?.attributes ?? null, decision, rulesDenied, genericReason: fine?.result === 'deny' ? fine.rule : undefined,
     status: status === 'denied' && !fine ? 'error' : status, resultNote,
-    rawResponse: status === 'booked' ? result : { blocked: true, reason },
+    rawResponse: status === 'booked' ? result : status === 'consent_pending' ? { error: 'approval_required', status: 428 } : { blocked: true, reason },
   });
+  // A Mock hold can still be approved here, so hop 5 reads "held", not "stopped".
+  if (status === 'consent_pending') hops[4] = { ...hops[4], title: 'The gateway holds the booking', state: 'held' };
+  // In time order: the call was held first (hop 5), then a person approved it (hop 6 on), then it booked.
+  if (approvedBy) {
+    hops[4] = { ...hops[4], title: 'The gateway holds the booking', summary: 'HTTP 428 (simulated): the consent gate held the booking until Sam approved it.', state: 'held', raw: { response: { error: 'approval_required', status: 428 } } };
+    hops.push(...approvalHops({ approvedBy, approval, confirmation }));
+  }
   return {
     mode: 'mock', flightId, fare, quoted: q, actor, member, status, rulesDenied, ruleApplied: rulesDenied.length > 0,
+    ...(status === 'consent_pending' && holdId ? { holdId } : {}), ...(approvedBy ? { approvedBy } : {}),
     reason: status === 'denied' ? reason : null, ...w, chip: 'simulated', hops, facts: { memberTier: tierLabel(m), tierSource: TIER_SOURCE_MOCK, agentSpendLimit: m.agentSpendLimit, profileSource: 'mock' },
     attributes: az?.attributes ?? null, evidence: null, at: new Date().toISOString(),
   };

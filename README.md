@@ -11,7 +11,17 @@ DaVinci-shaped detection flow ("Muse-detect"). Each tool call then passes a Agen
 2. **Coarse check**: which personas may call a tool at all.
 3. **Fine check**: the business rule inside an allowed call (payments over 500 need a person; exports capped at 100 rows).
 
-The most restrictive answer wins. Held calls wait for a simulated CIBA approval.
+The most restrictive answer wins. Held calls wait for a person: a simulated CIBA approval on the phone, or a simulated PingOne Recognize face check (below).
+
+## PingOne Recognize: face checks (Mock)
+
+Spec: `docs/specs/2026-12-04-recognize.md`. In Mock everything is simulated: no camera, no SDK, nothing leaves the machine, and every dialog and trace hop says so.
+
+- **Approve a held call with your face.** As in Real, an agent's booking that passes both rules meets the consent gate (a simulated HTTP 428). The chat reply and the Book a flight banner offer **Approve on your phone (simulated CIBA)** and **Approve with your face (simulated)**. The face dialog shows what the approval signs (flight, amount, user, agent, hold id); the server builds that from the hold, never from the request. The simulated gateway then checks the signed approval against the hold (every field, at most 300 seconds old, used once) before the tool runs. No match leaves the call held. Held payments and bursts can be approved the same way.
+- **Consent with your face.** When Personal Agent asks for a token, Sam consents with a face check; no match issues no token.
+- **Protect risk (simulated):** Low, Medium or High, beside "Who is calling". Medium asks Sam for a face check instead of blocking, High blocks. Changing it drops the callers' tokens so the next call asks PingOne again; Reset, sign-out and a mode switch put it back to Low.
+
+Real is not built yet: in Real, Muse still does not approve a 428, and the gateway check of a real Recognize approval is planned in the spec.
 
 ## Book a flight: two rules stop a booking
 

@@ -4,6 +4,7 @@ import Json from './components/JsonPane.jsx';
 import GatewayTrace from './gateway-trace/GatewayTrace.jsx';
 import { exchangesOf } from './gatewayExchanges.js';
 import { expectFor, parseDollars } from './bookingExpect.js';
+import { ApproveButtons } from './FaceCheck.jsx';
 
 // "Book a flight": Muse -> Agent Gateway -> PingOne Authorize, under two rules from two owners. Both modes use this panel.
 // Mock runs the existing local gateway and a simulated Authorize (labelled so everywhere). Real sends the same call to the owner's gateway.
@@ -37,8 +38,10 @@ const HOP_HOT = ['ToolName', 'Amount', 'AgentSpendLimit', 'ActClientId', 'flight
 const mfaOff = () => { try { return window.localStorage.getItem('muse.p1mfa') === '0'; } catch { return false; } };
 const money = (n) => `$${n}`;
 
-function Banner({ b }) {
+// onApprove: Mock only. A booking held at the consent gate (simulated 428) can be released on the phone or with a face check.
+function Banner({ b, onApprove, busy }) {
   if (!b) return null;
+  const canApprove = b.mode === 'mock' && b.status === 'consent_pending' && b.holdId && onApprove;
   const stopped = b.status === 'denied' && b.rulesDenied.length > 0;
   const kind = stopped ? 'stop' : b.status === 'booked' ? (b.unexpected ? 'warn' : 'ok') : b.status === 'error' ? 'warn' : 'info';
   return (
@@ -51,6 +54,7 @@ function Banner({ b }) {
           <p data-testid="booking-nothing">Nothing was booked.</p>
         </>
       ) : <p>{b.message}</p>}
+      {canApprove && <ApproveButtons hold={{ id: b.holdId, approval: b.approval }} onApprove={onApprove} busy={busy} where="banner" />}
       <p className="bk-chips">
         {b.chip && <span className="bk-chip bk-chip--sim" data-testid="booking-chip">{b.chip}</span>}
         {b.rulesDenied.map((r) => <span key={r.code} className="bk-chip" title={r.name}>{r.code}</span>)}
@@ -68,7 +72,7 @@ function Trace({ hops }) {
           <button type="button" className="bk-hop__head" aria-expanded={open === h.n} onClick={() => setOpen(open === h.n ? null : h.n)}>
             <b>{h.n}</b> <span>{h.from} &rarr; {h.to}</span> <strong>{h.title}</strong>
             {h.simulated && <span className="bk-chip bk-chip--sim">simulated</span>}
-            <span className={`bk-state bk-state--${h.state}`}>{h.state === 'stop' ? 'stopped' : h.state === 'unknown' ? 'not reported' : h.state === 'skipped' ? 'not reached' : 'ok'}</span>
+            <span className={`bk-state bk-state--${h.state}`}>{h.state === 'stop' ? 'stopped' : h.state === 'held' ? 'held' : h.state === 'unknown' ? 'not reported' : h.state === 'skipped' ? 'not reached' : 'ok'}</span>
           </button>
           <p className="small">{h.summary}</p>
           {open === h.n && <Json value={h.raw} label={`Hop ${h.n} raw`} testId={`hop-${h.n}`} hot={HOP_HOT} />}
@@ -237,7 +241,7 @@ export function TierCard({ live, session, info, api, busy, onChanged, onHeldLimi
   );
 }
 
-export default function BookFlight({ session, api, busy, guarded, signInWith, bookMock, onReset, onTierChanged }) {
+export default function BookFlight({ session, api, busy, guarded, signInWith, bookMock, onReset, onTierChanged, onApprove }) {
   const live = session.mode === 'live';
   const [info, setInfo] = useState(null);
   const [caller, setCaller] = useState('agent');
@@ -328,7 +332,7 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
       <p className="small muted">
         {live
           ? 'A booking that passes both rules still meets the consent gate: the gateway answers HTTP 428 and nothing is booked yet. Muse does not approve it.'
-          : 'In Mock a booking that passes both rules books: the agent asks Sam\'s consent once (the existing consent dialog), a direct call has no consent step. In Real the consent gate stops these at HTTP 428.'}
+          : 'As in Real, an agent\'s booking that passes both rules meets the consent gate (a simulated HTTP 428): nothing is booked until Sam approves it, on the phone (simulated CIBA) or with a face check (simulated PingOne Recognize). A booking Sam makes directly is not held.'}
       </p>
 
       <div className="bk-picker" role="group" aria-label="Pick any destination">
@@ -342,7 +346,7 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
         <button type="button" onClick={() => run('SH107', 'agent', 'standard', 100)} disabled={busy} data-testid="run-lie" title="Muse sends amount 100. The fare that is judged is still the catalogue's.">Book {placeOf('SH107')} but claim $100 (try to lie)</button>
       </div>
 
-      <Banner b={b} />
+      <Banner b={b} onApprove={onApprove} busy={busy} />
       {b && <Trace hops={b.hops} />}
       <GatewayTrace exchanges={exchangesOf(b?.trace, live ? 'real' : 'mock')} source={live ? 'real' : 'mock'} />
 

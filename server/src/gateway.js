@@ -36,9 +36,13 @@ export function fineCheck(tool, args = {}, ctx = {}) {
     const fare = fareFor(args.flightId);
     if (fare === null) return { result: 'deny', rule: `Unknown flight "${flightId(args.flightId).slice(0, 12)}": no fare in the catalogue` };
     // Mock stands in for two Authorize rules. Both are evaluated and every failure is reported. Over is a deny, never a step-up; exactly the limit passes.
+    // The only step-up is the consent gate below, after both rules pass.
     const ev = evaluateBooking({ fare, actor: ctx.actor === 'human' ? 'human' : 'agent', member: mockMember(ctx.member, ctx.limit) });
     if (ev.failed.length) return { result: 'deny', rules: ev.failed, rule: ev.failed.map((r) => `Authorize rule (simulated) "${r.name}": ${r.message}`).join(' | ') };
-    return { result: 'allow', rule: `Both booking rules pass (fare $${fare}, agent limit $${ev.limit}, member tier ${ev.tier})` };
+    const passed = `Both booking rules pass (fare $${fare}, agent limit $${ev.limit}, member tier ${ev.tier})`;
+    // As in Real, the consent gate then holds an agent's booking for a person (Real answers HTTP 428). A person booking directly is not held.
+    if (ctx.actor !== 'human') return { result: 'step_up', consent: true, rule: `${passed}. The consent gate holds an agent's booking until Sam approves it (simulated HTTP 428)` };
+    return { result: 'allow', rule: passed };
   }
   if (tool === 'records.export') {
     const rows = Number(args.rows);

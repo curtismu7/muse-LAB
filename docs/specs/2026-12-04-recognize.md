@@ -1,6 +1,6 @@
 # PingOne Recognize in Muse: spec
 
-**Status:** agreed (2026-12-04)   **Owner:** Curtis (decides; runs every Real step)   **Tier:** 2 (sign-in and approval in a colleague-facing demo)
+**Status:** agreed (2026-12-04); Mock built and verified (criteria 1-4); Real and gateway not started   **Owner:** Curtis (decides; runs every Real step)   **Tier:** 2 (sign-in and approval in a colleague-facing demo)
 
 ## Goal
 Show that a person, not an agent, stood behind two moments in Muse:
@@ -11,7 +11,8 @@ Owner decisions (2026-12-04): both headlines; the tenant is the main AI-DEMO2 en
 
 ## Design
 **A, Real.** (1) The agent's `book_airline_flight` gets the existing 428 with a challenge id. (2) The chat offers **Approve with your face**. (3) `POST /api/recognize/approval` builds the transaction data from the held call, on the server and never from the request body: `{v:1, purpose:"approve_booking", challengeId, tool, flight_number, amount, sub, agent, nonce}`. (4) The capture runs the Web SDK `kl-auth` (CDN, pinned version + SRI) with that transaction data, and the JWT comes back to Muse's server. (5) Muse retries the call once with header `X-Recognize-Approval: <jwt>`. (6) The gateway (`AI-DEMO2/ping-gateway/scripts/groovy/p1az-decision.groovy`, beside the HITL receipt check) verifies RS256 against the Recognize JWKS, then matches every transaction field to this call, its token (`sub`, `act.sub`) and the challenge, checks age (≤ 300 s) and single use, then sets `hitlApproved` (Authorize gets `HitlApproved=true`, as for the other two approval paths). Muse never verifies the JWT and holds no Recognize secret.
-**A, Mock.** A simulated face check: no camera, no SDK, no network. **Pass** and **Fail** buttons; every hop says "simulated"; the Mock gateway applies the same binding rules.
+**A, Mock.** A simulated face check: no camera, no SDK, no network. **Face matches** and **Face does not match** buttons; every hop says "simulated"; the Mock gateway applies the same binding rules (`server/src/recognize.js`). Owner decisions (2026-12-04): Mock mirrors Real's consent gate, so an agent's booking that passes both rules is held (simulated 428) instead of booking at once; the phone approval (simulated CIBA) stays beside the face one; held payments and bursts can be approved with the face too.
+**B, Mock.** Owner decision (2026-12-04): a "Protect risk (simulated)" picker (Low / Medium / High); Medium asks for a face check instead of blocking, High blocks; the agent-consent dialog is answered with a face check at every level.
 **B.** Tenant flow (owner-built): Check Enrollment Status → Enroll from Live Selfie (offered, skippable) → Authenticate User on MEDIUM risk and on the agent-consent screen; HIGH still blocks. `SignInModal.jsx` renders whatever the Recognize step arrives as (see S4). Mock sign-in shows the same steps as simulated.
 **One identity:** the Recognize user id is the PingOne user id in both parts (to confirm, S2).
 
@@ -26,10 +27,10 @@ If S3 fails, the gateway uses `POST /v2/verify-jwt` with the API key (a gateway 
 
 ## Acceptance criteria
 Mock (tests + browser run):
-1. A held agent booking ($940) shows **Approve with your face**; Pass books it; the trace has a "Recognize (simulated)" hop.
-2. Fail leaves it held; the ledger still reads "Nothing booked."
-3. Mock requests no SDK script and `GET /api/netguard` shows 0 attempts.
-4. A MEDIUM-risk Mock sign-in shows a simulated face step instead of a block; HIGH still blocks.
+1. A held agent booking (one that passes both rules, e.g. Boston $480; corrected 2026-12-04: a $940 agent booking is denied by the $500 limit, not held) shows **Approve with your face**; a match books it; the trace has a "PingOne Recognize (simulated)" hop. **Verified 2026-12-04:** `recognize.test.js` "a face match approves the held booking…"; `booking-rules.test.js` end-to-end rows 1-2; browser run (1600x950 and 375 wide, light and dark): banner held → face dialog → booked, hops 5 held, 6 Recognize, 7 gateway check.
+2. No match leaves it held and books nothing. **Verified:** `recognize.test.js` "no face match leaves the booking held and books nothing" (ledger `[]`); browser run: "Still held" reply, banner stays `consent_pending`.
+3. Mock loads no SDK and `GET /api/netguard` shows 0 attempts. **Verified:** no SDK code exists in this build; netguard 0 after every browser run and in `recognize.test.js`; doctor PASS "still zero outbound attempts".
+4. A MEDIUM-risk Mock sign-in shows a simulated face step instead of a block; HIGH still blocks. **Verified:** `recognize.test.js` "MEDIUM risk asks Sam for a face check…"; browser run: Medium → "Confirm it is you" dialog → "Sam passed a face check".
 
 Real (stub tests; owner runs the tenant):
 5. `POST /api/recognize/approval` answers 409 with no held call in this workspace; it never takes a field from the body.
