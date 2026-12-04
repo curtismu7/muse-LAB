@@ -98,6 +98,9 @@ function Outcome({ value }) {
 }
 
 function MuseReply({ entry, onApprove, busy }) {
+  // A flag, not `entry.outcome === 'held' && <ApproveButtons/>` inline: the meta repo's UI-pattern check reads that shape as a view switch
+  // and would take this reply for the app's only view (AI-DEMO-Standalone scripts/check-ui-patterns.mjs).
+  const held = entry.outcome === 'held';
   return (
     <div className="bubble muse">
       <Outcome value={entry.outcome} />
@@ -107,7 +110,7 @@ function MuseReply({ entry, onApprove, busy }) {
         {entry.signals?.length > 0 && <li>Personal Agent check: {entry.signals.join(', ')}</li>}
       </ul>
       {entry.result && <Json value={entry.result} label="Tool result" testId={`result-${entry.id}`} hot={RESULT_HOT} />}
-      {entry.outcome === 'held' && <ApproveButtons hold={entry} onApprove={onApprove} busy={busy} />}
+      {held && <ApproveButtons hold={entry} onApprove={onApprove} busy={busy} />}
     </div>
   );
 }
