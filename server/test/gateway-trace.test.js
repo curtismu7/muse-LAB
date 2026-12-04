@@ -47,7 +47,7 @@ async function mockBook(v, { caller, member, flight, args = {} }) {
   await v.post('/api/member', { member });
   const via = caller === 'agent' ? 'muse' : 'browser';
   const a = await v.post('/api/authorize', { client: via });
-  if (a.json.status === 'consent_required') await v.post('/api/consent', { client: via, approve: true });
+  if (a.json.status === 'consent_required') await v.post('/api/consent', { client: via, approve: true, face: 'match' });
   return v.post('/api/request', { tool: 'flights.book', args: { flightId: flight, ...args }, via });
 }
 
@@ -110,7 +110,7 @@ test('Mock: a held call is "info", never counted as passed; approving it is its 
     const v = visitor(app.base);
     await v.post('/api/signin');
     await v.post('/api/authorize', { client: 'muse' });
-    await v.post('/api/consent', { client: 'muse', approve: true });
+    await v.post('/api/consent', { client: 'muse', approve: true, face: 'match' });
     const r = await v.post('/api/request', { tool: 'payments.send', args: { amount: 800, payee: 'Acme' }, via: 'muse' });
     assert.equal(r.json.outcome, 'held');
     const t = valid(r.json.trace);
@@ -129,7 +129,7 @@ test('Mock: the velocity check shows as held after a burst, and an injected inst
     const v = visitor(app.base);
     await v.post('/api/signin');
     await v.post('/api/authorize', { client: 'muse' });
-    await v.post('/api/consent', { client: 'muse', approve: true });
+    await v.post('/api/consent', { client: 'muse', approve: true, face: 'match' });
     let last;
     for (let i = 0; i < 7; i++) last = await v.post('/api/request', { tool: 'calendar.read', args: {}, via: 'muse' });
     assert.equal(last.json.outcome, 'held');

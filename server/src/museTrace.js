@@ -53,7 +53,10 @@ export function mockCallTrace({ tool, args, d, authorize = null, result = null, 
     : dec('instruction', 'Instruction check', 'pass', 'no injected-instruction pattern in the arguments'));
   decisions.push(dec('tool-access', 'Tool check', d.coarse.result === 'allow' ? 'pass' : 'fail', d.coarse.rule));
   if (!d.fine) decisions.push(dec('business-rule', 'Business rule', 'skipped', 'not reached: the tool check refused the call'));
-  else if (tool === 'flights.book' && authorize) decisions.push(...bookingRuleDecisions(authorize));
+  else if (tool === 'flights.book' && authorize) {
+    decisions.push(...bookingRuleDecisions(authorize));
+    if (d.fine.consent) decisions.push(dec('consent-gate', 'Consent gate', 'info', 'both rules pass; an agent\'s booking is held until Sam approves it (simulated HTTP 428)'));
+  }
   else decisions.push(dec('business-rule', 'Business rule', d.fine.result === 'allow' ? 'pass' : d.fine.result === 'deny' ? 'fail' : 'info', d.fine.rule));
 
   const status = d.outcome === 'allowed' ? 200 : d.outcome === 'held' ? 428 : 403;
@@ -64,11 +67,12 @@ export function mockCallTrace({ tool, args, d, authorize = null, result = null, 
 }
 
 // A held call a person approved: the simulation recorded the approval, then ran the tool.
-export function approvedTrace({ tool, args, result }) {
-  return mockTrace({
-    url: MOCK_GATEWAY_URL, authorization: MOCK_AUTHORIZATION, rpc: rpcCall(tool, args), status: 200, body: toolResult(result),
-    decisions: [dec('approval', 'Person approval', 'pass', 'a person approved the held call (simulated CIBA), then the tool ran')],
-  });
+// method 'face': Sam's simulated PingOne Recognize face check signed the call, and the simulated gateway checked that approval (check = recognize.js checkApproval).
+export function approvedTrace({ tool, args, result, method = 'ciba', check = null }) {
+  const decisions = method === 'face'
+    ? [dec('approval', 'Face approval (PingOne Recognize, simulated)', 'pass', `Sam's face check signed this call; the gateway checked the approval: ${check?.reason ?? 'checked'}. Then the tool ran`)]
+    : [dec('approval', 'Person approval', 'pass', 'a person approved the held call (simulated CIBA), then the tool ran')];
+  return mockTrace({ url: MOCK_GATEWAY_URL, authorization: MOCK_AUTHORIZATION, rpc: rpcCall(tool, args), status: 200, body: toolResult(result), decisions });
 }
 
 // ---- Real ---------------------------------------------------------------------------------------------------------------

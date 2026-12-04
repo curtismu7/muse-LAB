@@ -91,7 +91,7 @@ describe('Test controls card (Mock)', () => {
     fake.st.limit = 1000;
     mount(fake);
     await screen.findByTestId('tier-card');
-    await waitFor(() => expect(screen.getByTestId('expect-3')).toHaveTextContent('Allowed past both rules'));
+    await waitFor(() => expect(screen.getByTestId('expect-3')).toHaveTextContent("Allowed past both rules; then held for Sam's approval"));
     expect(screen.getByTestId('expect-9')).toHaveTextContent('Denied by the airline rule');
     expect(screen.getByTestId('rule-line-agent_spend_limit')).toHaveTextContent('over $1000');
   });

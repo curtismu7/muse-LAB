@@ -10,7 +10,7 @@ import BookFlight from './BookFlight.jsx';
 import GatewayTrace from './gateway-trace/GatewayTrace.jsx';
 import { exchangesOf } from './gatewayExchanges.js';
 import Json from './components/JsonPane.jsx';
-import FloatingDialog from './floating-dialog/FloatingDialog';
+import FaceCheckModal, { ApproveButtons } from './FaceCheck.jsx';
 // Loaded when someone signs in: it carries Ping's DaVinci client SDK.
 const SignInModal = lazy(() => import('./SignInModal.jsx'));
 import Frame, { PageTitle } from './Frame.jsx';
@@ -64,6 +64,13 @@ const CALLERS = [
   { id: 'browser', label: 'Sam (typing directly)' },
 ];
 
+// Mock only: the risk the simulated PingOne Protect gives the next authorization. MEDIUM asks for a face check instead of blocking.
+const RISKS = [
+  { id: 'LOW', label: 'Low' },
+  { id: 'MEDIUM', label: 'Medium: face check' },
+  { id: 'HIGH', label: 'High: blocked' },
+];
+
 function callerLine(actor) {
   return actor === 'human' ? 'Caller: Sam, a person in the browser' : 'Caller: Personal Agent, an agent';
 }
@@ -100,11 +107,7 @@ function MuseReply({ entry, onApprove, busy }) {
         {entry.signals?.length > 0 && <li>Personal Agent check: {entry.signals.join(', ')}</li>}
       </ul>
       {entry.result && <Json value={entry.result} label="Tool result" testId={`result-${entry.id}`} hot={RESULT_HOT} />}
-      {entry.outcome === 'held' && (
-        <button type="button" className="approve" onClick={() => onApprove(entry)} disabled={busy}>
-          Approve (simulated CIBA)
-        </button>
-      )}
+      {entry.outcome === 'held' && <ApproveButtons hold={entry} onApprove={onApprove} busy={busy} />}
     </div>
   );
 }
@@ -119,20 +122,14 @@ function StepsReply({ title, steps }) {
 }
 
 // The frame is the shared FloatingDialog (owner 2026-11-09): modal, drag by the title bar, resize, pop out. It has no close button and
-// no Escape, as before: the answer is one of the two buttons.
+// no Escape, as before: the answer is one of the buttons. Consent is given with a face check (simulated PingOne Recognize, owner 2026-12-04).
+// ask: { prompt, resolve('match' | 'no_match' | 'decline') }.
 export function ConsentModal({ ask }) {
-  const allow = useRef(null);
-  useEffect(() => { allow.current?.focus(); }, []);
   return (
-    <FloatingDialog isOpen title="Personal Agent is a bot" footer={null} className="modal" testId="consent-modal"
-      defaultWidth={420} defaultHeight={null} minHeight={180}>
-      <p>{ask.prompt}</p>
-      <p className="small muted">Protect detected the agent client Personal Agent. Simulated: no real PingOne consent is recorded.</p>
-      <div className="modal-actions">
-        <button type="button" onClick={() => ask.resolve(false)}>No, do not allow</button>
-        <button type="button" className="approve" ref={allow} data-default-button onClick={() => ask.resolve(true)}>Yes, I consent</button>
-      </div>
-    </FloatingDialog>
+    <FaceCheckModal ask={{
+      title: 'Personal Agent is a bot', prompt: ask.prompt, declineLabel: 'No, do not allow', testId: 'consent-modal', resolve: ask.resolve,
+      note: 'Protect detected the agent client Personal Agent. You consent with a face check. Simulated PingOne Recognize: no camera is used and no real PingOne consent is recorded.',
+    }} />
   );
 }
 
@@ -180,6 +177,7 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [via, setVia] = useState('muse');
   const [consentAsk, setConsentAsk] = useState(null);
+  const [faceAsk, setFaceAsk] = useState(null);
   const feedEnd = useRef(null);
   const refresh = useCallback(async () => {
     try {
@@ -262,14 +260,19 @@ export default function App() {
       throw e;
     }
     push({ kind: 'steps', title: 'PingOne authorization', steps: auth.steps });
-    if (auth.status === 'consent_required') {
-      const approve = await new Promise((resolve) => setConsentAsk({ prompt: auth.prompt, resolve }));
-      setConsentAsk(null);
+    // Consent for the agent, and a MEDIUM-risk sign-in, are answered with a face check (simulated PingOne Recognize).
+    if (auth.status === 'consent_required' || auth.status === 'face_required') {
+      const consent = auth.status === 'consent_required';
+      const answer = await new Promise((resolve) => (consent
+        ? setConsentAsk({ prompt: auth.prompt, resolve })
+        : setFaceAsk({ title: 'Confirm it is you', prompt: auth.prompt, declineLabel: 'Cancel', testId: 'stepup-modal', resolve,
+          note: 'Simulated PingOne Recognize: no camera is used and nothing leaves this machine. In Real, the DaVinci sign-in flow runs the selfie check before PingOne issues the token.' })));
+      setConsentAsk(null); setFaceAsk(null);
       try {
-        const done = await api('POST', '/api/consent', { client: body.via, approve });
-        push({ kind: 'steps', title: 'Consent', steps: done.steps });
+        const done = await api('POST', '/api/consent', { client: body.via, approve: answer !== 'decline', face: answer });
+        push({ kind: 'steps', title: consent ? 'Consent' : 'Face check', steps: done.steps });
       } catch (e) {
-        push({ kind: 'steps', title: 'Consent declined', steps: e.body?.steps ?? ['No token was issued.'] });
+        push({ kind: 'steps', title: consent ? 'Consent declined' : 'Face check failed', steps: e.body?.steps ?? ['No token was issued.'] });
         return null;
       }
     }
@@ -316,10 +319,32 @@ export default function App() {
     ask(intent.burst ? { burst: true } : { label: intent.label, tool: intent.tool, args: intent.args });
   }
 
-  const approve = (entry) => guarded(async () => {
-    const done = await api('POST', `/api/approve/${entry.id}`);
-    // Update the held reply in place, so its Approve button goes away and the outcome reads Approved.
+  // A held call: approve on the phone (simulated CIBA) or with a face check (simulated PingOne Recognize). The face check shows what it signs;
+  // no match leaves the call held. `hold` is a chat entry or the Book a flight banner: { id, approval? }.
+  const approve = (hold, method = 'ciba') => guarded(async () => {
+    let body = {};
+    if (method === 'face') {
+      const answer = await new Promise((resolve) => setFaceAsk({ title: 'Approve with your face', prompt: 'Personal Agent is waiting for your approval. Approve this call with a face check.', transaction: hold.approval?.transaction, declineLabel: 'Not now', testId: 'approve-face-modal', resolve }));
+      setFaceAsk(null);
+      if (answer === 'decline') return;
+      body = { method: 'face', face: answer };
+    }
+    let done;
+    try {
+      done = await api('POST', `/api/approve/${hold.id}`, body);
+    } catch (e) {
+      if (e.status !== 403) throw e;
+      push({ kind: 'steps', title: 'Still held', steps: [e.body?.detail ?? 'The approval failed. The call is still held.'] });
+      return;
+    }
+    // Update the held reply in place, so its Approve buttons go away and the outcome reads Approved; the Book a flight banner follows the session.
     setFeed((f) => f.map((m) => (m.entry?.id === done.id ? { ...m, entry: done } : m)));
+    await refresh();
+  });
+
+  const setRisk = (risk) => guarded(async () => {
+    await api('POST', '/api/protect-risk', { risk });
+    await refresh();
   });
 
   const [talkOpen, setTalkOpen] = useState(false);
@@ -365,6 +390,7 @@ export default function App() {
   return (
     <Frame brand={session.customer?.brandName ?? 'Personal Agent'} mode={live ? 'real' : 'mock'} current="agent" menu={menu} modeLines={modeLines} modeKey="muse-mode">
       {consentAsk && <ConsentModal ask={consentAsk} />}
+      {faceAsk && <FaceCheckModal ask={faceAsk} />}
       <div className={live ? 'app app--live' : 'app'}>
       <nav className="rail" aria-label="Sections">
         <span className="rail-logo" aria-hidden="true">M</span>
@@ -432,6 +458,16 @@ export default function App() {
                   onClick={() => setVia(c.id)} disabled={busy}>{c.label}</button>
               ))}
             </div>
+
+            {session.mode !== 'live' && session.protectMode !== 'live' && (
+              <div className="callers" role="group" aria-label="Protect risk (simulated)" data-testid="risk-picker">
+                <span className="small muted" title="PingOne Protect's risk level for the next authorization. Changing it signs the callers' tokens out, so the next call asks PingOne again.">Protect risk (simulated):</span>
+                {RISKS.map((r) => (
+                  <button key={r.id} type="button" className={`chip ${(session.mockRisk ?? 'LOW') === r.id ? 'on' : ''}`} aria-pressed={(session.mockRisk ?? 'LOW') === r.id}
+                    onClick={() => setRisk(r.id)} disabled={busy} data-testid={`risk-${r.id}`}>{r.label}</button>
+                ))}
+              </div>
+            )}
 
             <form className="composer" onSubmit={send}>
               <label className="sr-only" htmlFor="ask-muse">Ask Personal Agent</label>
@@ -535,7 +571,7 @@ export default function App() {
       )}
 
       <div className="flow-row">
-        <BookFlight session={session} api={api} busy={busy} guarded={guarded} signInWith={signInWith} bookMock={bookMock} onReset={reset} onTierChanged={refresh} />
+        <BookFlight session={session} api={api} busy={busy} guarded={guarded} signInWith={signInWith} bookMock={bookMock} onReset={reset} onTierChanged={refresh} onApprove={approve} />
       </div>
 
       {session.signedIn && (

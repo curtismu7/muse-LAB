@@ -37,7 +37,7 @@ function visitor(base) {
 // Gets a token the way the real flow does: 401, authorize, consent if PingOne asks for it.
 async function authorized(v, client = 'browser') {
   const a = await v.post('/api/authorize', { client });
-  if (a.json.status === 'consent_required') await v.post('/api/consent', { client, approve: true });
+  if (a.json.status === 'consent_required') await v.post('/api/consent', { client, approve: true, face: 'match' });
 }
 
 test('health answers the demo-health/1 contract without a host check', async () => {
@@ -157,7 +157,7 @@ test('Personal Agent is detected as an agent: PingOne asks for consent, then the
     assert.equal(a.json.status, 'consent_required');
     assert.match(a.json.prompt, /bot/);
     assert.equal((await v.post('/api/request', { tool: 'calendar.read', via: 'muse' })).status, 401, 'no token before consent');
-    assert.equal((await v.post('/api/consent', { client: 'muse', approve: true })).json.status, 'issued');
+    assert.equal((await v.post('/api/consent', { client: 'muse', approve: true, face: 'match' })).json.status, 'issued');
     const r = await v.post('/api/request', { tool: 'calendar.read', via: 'muse' });
     assert.equal(r.json.outcome, 'allowed');
     assert.equal(r.json.actor, 'agent');
@@ -174,7 +174,7 @@ test('declining consent issues no token', async () => {
     await v.post('/api/authorize', { client: 'muse' });
     assert.equal((await v.post('/api/consent', { client: 'muse', approve: false })).status, 403);
     assert.equal((await v.post('/api/request', { tool: 'calendar.read', via: 'muse' })).status, 401);
-    assert.equal((await v.post('/api/consent', { client: 'muse', approve: true })).status, 404, 'consent is one-shot');
+    assert.equal((await v.post('/api/consent', { client: 'muse', approve: true, face: 'match' })).status, 404, 'consent is one-shot');
   } finally {
     await app.close();
   }

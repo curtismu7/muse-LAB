@@ -43,7 +43,7 @@ with sync_playwright() as p:
     set_theme(page, 'dark'); shot(page.locator('[data-testid=scenario-table]'), 'scenarios-mock-dark'); set_theme(page, 'light')
     # a row still runs (same ids, Mock engine)
     page.locator('[data-testid=run-3]').click()
-    page.get_by_role('button', name='Yes, I consent').click(timeout=10000)
+    page.get_by_role('button', name='Face matches (simulated)').click(timeout=10000)  # consent is given with a simulated face check
     page.wait_for_selector('[data-testid=booking-banner]', timeout=10000)
     check('mock: row 3 (London $620 agent) still denied by your rule', 'booking stopped' in page.locator('[data-testid=booking-headline]').inner_text().lower() or page.locator('[data-testid=booking-banner]').get_attribute('data-status') == 'denied', page.locator('[data-testid=booking-banner]').inner_text())
     # chat natural phrases (signed in by the run above)
@@ -102,10 +102,10 @@ with sync_playwright() as p:
     shot(card, 'connect-real-local-light')
     set_theme(page, 'dark'); shot(card, 'connect-real-local-dark')
     set_theme(page, 'light')
-    # toggle to Mock: card says not enabled
-    page.locator('[data-testid=mode-mock]').click(); page.wait_for_selector('[data-testid=connect-muse-off]')
+    # toggle to Mock (the shared header's Mock/Real select): card says not enabled
+    page.locator('[data-testid=mode-select]').select_option('mock'); page.wait_for_selector('[data-testid=connect-muse-off]')
     check('real->mock toggle: card switches to the not-enabled line', 'not enabled in Mock mode' in page.locator('[data-testid=connect-muse]').inner_text())
-    page.locator('[data-testid=mode-real]').click(); page.wait_for_selector('[data-testid=cm-url-value]')
+    page.locator('[data-testid=mode-select]').select_option('real'); page.wait_for_selector('[data-testid=cm-url-value]')
     check('mock->real toggle: card is back', page.locator('[data-testid=cm-url-value]').is_visible())
 
     # ---- Real, public address ----

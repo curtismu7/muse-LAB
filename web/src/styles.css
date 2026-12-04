@@ -357,6 +357,18 @@ button.approve { border-radius: 8px; width: 100%; }
 .modal p { margin: 0; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 
+/* Held calls: approve on the phone (simulated CIBA) or with a face check (simulated PingOne Recognize) */
+.approve-row { display: grid; gap: 6px; margin-top: 8px; }
+.approve-row button { width: 100%; border-radius: 8px; }
+.bk-banner .approve-row { display: flex; flex-wrap: wrap; }
+.bk-banner .approve-row button { width: auto; }
+.face-tx { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.face-tx p { margin: 0 0 6px; }
+.face-tx__list { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+.face-tx__list div { display: contents; }
+.face-tx__list dt { color: var(--muted); }
+.face-tx__list dd { margin: 0; overflow-wrap: anywhere; }
+
 /* Real mode chat */
 .live-chat { display: grid; gap: 10px; }
 .live-feed { min-height: 0; max-height: 360px; }
@@ -558,12 +570,14 @@ h2.undetected, .agent-note.undetected { color: var(--undetected-text); }
 .bk-hop { border: 1px solid var(--line); border-left: 6px solid var(--control-border); border-radius: 10px; padding: 8px 12px; background: var(--surface); }
 .bk-hop--stop { border-left-color: var(--bad); }
 .bk-hop--ok { border-left-color: var(--ok); }
+.bk-hop--held { border-left-color: var(--warn); }
 .bk-hop--unknown, .bk-hop--skipped { border-left-style: dashed; }
 .bk-hop p { margin: 4px 0 0; }
 .bk-hop__head { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; text-align: left; width: 100%; background: transparent; }
 .bk-state { margin-left: auto; font-weight: 700; }
 .bk-state--stop { color: var(--bad); }
 .bk-state--ok { color: var(--ok); }
+.bk-state--held { color: var(--warn); }
 /* The shared JsonPane (Form | JSON) styles its own parts; this is only the frame. Full view: no max-height, no overflow. */
 .json { margin: 4px 0; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-family: var(--font-mono, ui-monospace, Menlo, monospace); font-size: calc(15px * var(--fs, 1)); }
 .bk-ledger { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--panel); }

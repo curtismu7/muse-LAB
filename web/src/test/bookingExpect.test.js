@@ -23,8 +23,8 @@ describe('expectFor', () => {
   it('at the default limit it says exactly what the table always said', () => {
     const said = ROWS.map((r) => expectFor(r, ctx(r, 500)));
     expect(said).toEqual([
-      'Allowed past both rules',
-      'Allowed: exactly the limit passes',
+      "Allowed past both rules; then held for Sam's approval",
+      "Allowed: exactly the limit passes; then held for Sam's approval",
       'Denied by your rule',
       'Denied by your rule, even for a premium member',
       'Allowed: your rule only limits agents',
@@ -38,12 +38,12 @@ describe('expectFor', () => {
 
   it('follows the limit: $1000 lets the agent rows through, $250 stops row 1', () => {
     const at = (limit) => Object.fromEntries(ROWS.map((r) => [r.n, expectFor(r, ctx(r, limit))]));
-    expect(at(1000)[3]).toBe('Allowed past both rules');
-    expect(at(1000)[4]).toBe('Allowed: premium members can book over $750');
+    expect(at(1000)[3]).toBe("Allowed past both rules; then held for Sam's approval");
+    expect(at(1000)[4]).toBe("Allowed: premium members can book over $750; then held for Sam's approval");
     expect(at(1000)[9]).toBe('Denied by the airline rule');
     expect(at(250)[1]).toBe('Denied by your rule');
     expect(at(250)[5]).toBe('Allowed: your rule only limits agents');
-    expect(at(620)[3]).toBe('Allowed: exactly the limit passes');
+    expect(at(620)[3]).toBe("Allowed: exactly the limit passes; then held for Sam's approval");
   });
 
   it('says nothing until the numbers are known', () => {
@@ -59,6 +59,8 @@ describe('expectFor', () => {
       expect(deniedBy(row, ctx(row, limit)).sort(), JSON.stringify(row) + limit).toEqual(server);
       const said = expectFor(row, ctx(row, limit));
       expect(said.startsWith('Denied'), JSON.stringify(row) + limit).toBe(server.length > 0);
+      // the consent gate: only an agent's booking that passes both rules is held for Sam
+      expect(said.endsWith("held for Sam's approval"), JSON.stringify(row) + limit).toBe(caller === 'agent' && server.length === 0);
     }
   });
 });
