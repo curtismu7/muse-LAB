@@ -1,0 +1,55 @@
+# PingOne Recognize in Muse: spec
+
+**Status:** agreed (2026-12-04)   **Owner:** Curtis (decides; runs every Real step)   **Tier:** 2 (sign-in and approval in a colleague-facing demo)
+
+## Goal
+Show that a person, not an agent, stood behind two moments in Muse:
+- **A. Face approval of a held action.** When the gateway holds an agent's booking (428), Sam approves it with a selfie. The approval is bound to that exact booking and the **gateway checks it itself**.
+- **B. Face check in sign-in.** The DaVinci sign-in flow enrolls Sam's face, asks for it when Protect scores the risk MEDIUM (step-up instead of block), and when Sam consents to the agent acting for them.
+
+Owner decisions (2026-12-04): both headlines; the tenant is the main AI-DEMO2 environment (the one in `MUSE_P1_ENV_ID`; Recognize is licensed there); the gateway checks the approval itself.
+
+## Design
+**A, Real.** (1) The agent's `book_airline_flight` gets the existing 428 with a challenge id. (2) The chat offers **Approve with your face**. (3) `POST /api/recognize/approval` builds the transaction data from the held call, on the server and never from the request body: `{v:1, purpose:"approve_booking", challengeId, tool, flight_number, amount, sub, agent, nonce}`. (4) The capture runs the Web SDK `kl-auth` (CDN, pinned version + SRI) with that transaction data, and the JWT comes back to Muse's server. (5) Muse retries the call once with header `X-Recognize-Approval: <jwt>`. (6) The gateway (`AI-DEMO2/ping-gateway/scripts/groovy/p1az-decision.groovy`, beside the HITL receipt check) verifies RS256 against the Recognize JWKS, then matches every transaction field to this call, its token (`sub`, `act.sub`) and the challenge, checks age (≤ 300 s) and single use, then sets `hitlApproved` (Authorize gets `HitlApproved=true`, as for the other two approval paths). Muse never verifies the JWT and holds no Recognize secret.
+**A, Mock.** A simulated face check: no camera, no SDK, no network. **Pass** and **Fail** buttons; every hop says "simulated"; the Mock gateway applies the same binding rules.
+**B.** Tenant flow (owner-built): Check Enrollment Status → Enroll from Live Selfie (offered, skippable) → Authenticate User on MEDIUM risk and on the agent-consent screen; HIGH still blocks. `SignInModal.jsx` renders whatever the Recognize step arrives as (see S4). Mock sign-in shows the same steps as simulated.
+**One identity:** the Recognize user id is the PingOne user id in both parts (to confirm, S2).
+
+## Spike first (owner, Real; nothing is built on an unconfirmed answer)
+- S1 `kl-enroll` / `kl-auth` run in Chrome on Muse's lab-proxy origin.
+- S2 A face enrolled by DaVinci (`p1UserId`) authenticates through the Web SDK with the same id.
+- S3 The Web SDK JWT verifies against the public JWKS (no API key); record its claims, where the transaction data sits, and whether it has a `jti`.
+- S4 What `@forgerock/davinci-client` 2.3.1 hands the page for the Recognize step under pi.flow (it has no Recognize collector type).
+- S5 Whether COEP `require-corp` + COOP `same-origin` can be set app-wide without breaking DaVinci and the Protect SDK; if not, capture runs on its own page that posts the JWT to Muse's server.
+- S6 The SDK CDN loads without a Cloudsmith token.
+If S3 fails, the gateway uses `POST /v2/verify-jwt` with the API key (a gateway secret). If S4 fails, the owner chooses between sending that one step to DaVinci's hosted page or using Part A's capture for the sign-in step too.
+
+## Acceptance criteria
+Mock (tests + browser run):
+1. A held agent booking ($940) shows **Approve with your face**; Pass books it; the trace has a "Recognize (simulated)" hop.
+2. Fail leaves it held; the ledger still reads "Nothing booked."
+3. Mock requests no SDK script and `GET /api/netguard` shows 0 attempts.
+4. A MEDIUM-risk Mock sign-in shows a simulated face step instead of a block; HIGH still blocks.
+
+Real (stub tests; owner runs the tenant):
+5. `POST /api/recognize/approval` answers 409 with no held call in this workspace; it never takes a field from the body.
+6. Muse sends `X-Recognize-Approval` once per approval, only on that retry; the JWT is never logged, returned or shown (the trace shows its length and the decoded transaction fields).
+Gateway (`check-recognize-approval.groovy` + node test, like `check-airline-booking-preapproval.groovy`):
+7. Valid JWT bound to the call → `HitlApproved=true` → booked.
+8. Changed amount, flight, `sub`, agent or challenge id → 403 `recognize_approval_rejected` naming the field.
+9. Replay → 403; older than 300 s → 403; bad signature or unknown `kid` → 403.
+10. JWKS unreachable → 503, never an approval. `RECOGNIZE_JWKS_URL` unset → header stripped and ignored (call stays held).
+11. The header on any other tool is ignored; it is stripped before the upstream MCP server in every case.
+Sign-in (owner run, recorded here): 12. first sign-in enrolls; MEDIUM risk asks for the face; HIGH blocks; agent consent asks for the face.
+
+## Unhappy paths
+No camera or permission denied, unsupported browser, not enrolled, liveness fails (3 tries), capture closed (pending approval expires after 300 s), two tabs (one pending approval per challenge), Recognize down (fail closed). Every one leaves the booking held, with a plain message.
+
+## Out of scope
+Account recovery (Mobile SDK only), a mobile app, Verify auto-enroll (early access), the muse.ai connector path (an outside assistant has no page for a camera), recognition frames or any stored image, a de-enroll button.
+
+## Must not break
+Mock stays offline (netguard 0); the HITL receipt, the pre-approval and the consent bridge behave exactly as now; sign-in works for a user who is not enrolled; no tenant ids or SE host names in shipped files; the final UI standard; everything new is off unless configured (`MUSE_RECOGNIZE=1`, `MUSE_RECOGNIZE_CUSTOMER`, `MUSE_RECOGNIZE_SERVICE_URL`; gateway `RECOGNIZE_JWKS_URL`, `RECOGNIZE_MAX_AGE_SEC`).
+
+## Verification and release
+Two PRs: muse-LAB (`npm test` on the Air, browser run of Mock through the lab proxy with screenshots) and AI-DEMO2 gateway (`npm run ci:local`). `/code-review` on each diff; then the AI-DEMO-Standalone pin bump. Agents never call the tenant. The Recognize API key is created by the owner and goes in Bitwarden. Nothing is deployed and no image is published without the owner's go.
