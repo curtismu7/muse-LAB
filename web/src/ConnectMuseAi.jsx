@@ -14,10 +14,10 @@ export const connectorName = (airline) => {
 // Each example with what it does. muse.ai's assistant asks for a destination and a day before it acts, so the examples include both; the
 // connector ignores the day and needs only a price or a destination.
 export const EXAMPLES = [
-  { prompt: 'Book me a flight to London for $620 tomorrow', outcome: 'Blocked: over the $500 limit.' },
+  { prompt: 'Book me a flight to London for $620 tomorrow', outcome: 'Blocked by the default $500 limit. Books if the demo user\'s limit is $620 or more (see Test controls under Book a flight).' },
   { prompt: 'Book me a flight to Denver for $450 tomorrow', outcome: 'Booked at your $450, noting the airline lists $180.' },
   { prompt: 'Book me a flight to Denver tomorrow', outcome: "Booked at the airline's $180." },
-  { prompt: 'Book me a flight to Seattle for $500 tomorrow', outcome: 'Booked: exactly at the limit.' },
+  { prompt: 'Book me a flight to Seattle for $500 tomorrow', outcome: 'Booked: exactly at the default limit.' },
   { prompt: 'List the flights I can book', outcome: 'Lists the flights and their prices.' },
   { prompt: 'How many points do I have?', outcome: 'Shows your points balance.' },
 ];
@@ -92,6 +92,7 @@ const HOW = (rules, airline) => [
   <><strong>What you get back.</strong> Booked, with a confirmation number. Blocked, with the rule that stopped it and the numbers. Or held for approval, which means nothing is booked until a person approves.</>,
   <><strong>One honest caveat.</strong> When you state a price, the rules judge the price the agent states. A real airline would price the ticket itself.</>,
   <><strong>Include a destination and "tomorrow".</strong> muse.ai's assistant asks for a destination and a day first, so include them. The connector ignores the day and only needs a price or a destination. If muse.ai has other airline tools, say "using the {airline} connector" to steer it to this one.</>,
+  <><strong>No date or route on a price booking.</strong> When you state a price, the demo airline stores the booking on a placeholder flight, so the answer has the destination you asked for, the price and a booking reference, but no flight number, route or date. The day you asked for is not booked.</>,
 ];
 
 export default function ConnectMuseAi({ session, api }) {

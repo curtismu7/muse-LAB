@@ -1,7 +1,7 @@
 // The Real face approval in the booking flow (spec "Real face approval in the booking flow"): the dialog frames face-approve.html and takes
 // results from that frame only; the banner's Real button is the face one alone; the banner's result lines never claim a booking.
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApproveButtons, RealFaceApproval, realFaceSteps } from '../FaceCheck.jsx';
 import BookFlight from '../BookFlight.jsx';
 
@@ -117,5 +117,20 @@ describe('A7: the Book a flight banner of a Real hold', () => {
     expect(within(banner).getByTestId('banner-approve-ciba')).toBeInTheDocument();
     expect(within(banner).getByTestId('banner-approve-face')).toHaveTextContent('Approve with your face (simulated)');
     expect(within(banner).queryByTestId('booking-face-note')).toBeNull();
+  });
+  it('Real shows the four face-approval steps with row 1\'s place and price; Mock does not', async () => {
+    const withFlights = vi.fn(async (method, path) => (path === '/api/flights' ? { rules: { agentLimit: 500, premiumThreshold: 750 }, ruleCards: [], members: [], flights: [{ id: 'SH103', city: 'Boston', fare: 480, route: 'AUS-BOS' }] } : api(method, path)));
+    const { unmount } = render(<BookFlight {...base} api={withFlights} session={{ ...session({ mode: 'live' }), booking: null }} />);
+    const how = await screen.findByTestId('face-howto');
+    const steps = within(how).getAllByRole('listitem');
+    expect(steps).toHaveLength(4);
+    await waitFor(() => expect(steps[0]).toHaveTextContent('Run row 1 (Boston, $480, AI agent)'));
+    expect(steps[1]).toHaveTextContent('Approve with your face (PingOne Recognize)');
+    expect(steps[2]).toHaveTextContent('Enrol'); expect(steps[2]).toHaveTextContent('Check');
+    expect(steps[3]).toHaveTextContent('stays held even after a match');
+    unmount();
+    render(<BookFlight {...base} session={{ ...session({ mode: 'mock' }), booking: null }} />);
+    await screen.findByTestId('book-flight');
+    expect(screen.queryByTestId('face-howto')).toBeNull();
   });
 });

@@ -340,9 +340,21 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
       {live && !userOk && <p className="small muted">Sam-direct rows need the user sign-in app (MUSE_USER_CLIENT_ID); it is not configured.</p>}
       <p className="small muted">
         {live
-          ? 'A booking that passes both rules still meets the consent gate: the gateway answers HTTP 428 and nothing is booked yet. Muse does not approve it.'
+          ? 'A booking that passes both rules still meets the consent gate: the gateway answers HTTP 428 and nothing is booked yet.'
           : 'As in Real, an agent\'s booking that passes both rules meets the consent gate (a simulated HTTP 428): nothing is booked until Sam approves it, on the phone (simulated CIBA) or with a face check (simulated PingOne Recognize). A booking Sam makes directly is not held.'}
       </p>
+
+      {live && (
+        <div className="bk-howto" data-testid="face-howto">
+          <h3>Try face approval (PingOne Recognize)</h3>
+          <ol className="small">
+            <li>Run row 1 ({placeOf('SH103')}{fares.SH103 !== undefined ? `, ${money(fares.SH103)}` : ''}, AI agent). The first time, sign in when asked, then press Run again.</li>
+            <li>The gateway holds it (HTTP 428). On the result below, press <strong>Approve with your face (PingOne Recognize)</strong>.</li>
+            <li>The first time, choose <strong>Enrol</strong>, press Start and follow the scanner. Then choose <strong>Check</strong> and press Start.</li>
+            <li>The result shows on the booking. It stays held even after a match: the gateway does not check face approvals yet, so nothing is booked.</li>
+          </ol>
+        </div>
+      )}
 
       <div className="bk-picker" role="group" aria-label="Pick any destination">
         <label className="field"><span>Any destination</span>
