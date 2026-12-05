@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recognize spike (owner only)</title>
+  <!-- SPIKE ONLY (branch spike/recognize-real). Never merged. No tenant values in this file: every field starts blank. -->
+  <script>
+    // ?strict: a CSP that lets the SDK reach only its CDN and WebSocket services, so its Datadog log call (https) is
+    // refused. Written during parsing so it applies before the SDK loads. S7: does capture still work under it?
+    if (new URLSearchParams(location.search).has('strict')) document.write('<meta http-equiv="Content-Security-Policy" content="' + [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://d3hz8ozgrmhn4r.cloudfront.net",
+      "connect-src 'self' https://d3hz8ozgrmhn4r.cloudfront.net wss:",
+      "worker-src 'self' blob:", "img-src 'self' data: blob:", "media-src 'self' blob: mediastream:", "style-src 'self' 'unsafe-inline'",
+    ].join('; ') + '">');
+    window.__cspBlocked = [];
+    document.addEventListener('securitypolicyviolation', (e) => window.__cspBlocked.push(`${e.effectiveDirective} ${String(e.blockedURI).split('?')[0]}`));
+  </script>
+  <script type="importmap">
+  {
+    "integrity": {
+      "https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/index.js": "sha512-ihsvn61JAQ2AVabXznTooDHwqxeOvqUbxfREHiK5RUKEF6qRZIfxrJD51KCHbAyn11OlbHTvXm7lCYGtmC3WjQ==",
+      "https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/wasm.js": "sha512-nYXLEQgtq61IYcQqeVr7gd3LyHUU/yLzkWbIuoYVKbYtL++59AU0XFwSTnv3BBUAzeQA3yLVuvk2sRMuJ6A85g==",
+      "https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/pthreads/wasm.js": "sha512-WS1UVO/Lv1acBaJvCfQE2Wo01igQYy8F707jhDhAsj93FolTWwFr610PtRvFOGVJupwir5eCQK7++lIoKINo9A=="
+    }
+  }
+  </script>
+  <style>
+    body { font: 15px/1.45 system-ui, sans-serif; max-width: 980px; margin: 24px auto; padding: 0 16px; }
+    fieldset { border: 1px solid #8884; border-radius: 8px; margin: 0 0 16px; }
+    label { display: block; margin: 6px 0; }
+    input, textarea, select { width: 100%; box-sizing: border-box; font: inherit; padding: 6px; }
+    textarea { min-height: 120px; font-family: ui-monospace, monospace; font-size: 13px; }
+    pre { background: #8881; padding: 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+    button { font: inherit; padding: 6px 14px; margin-right: 8px; }
+    #stage { min-height: 40px; margin: 12px 0; }
+    .warn { color: #b45309; }
+  </style>
+</head>
+<body>
+  <h1>PingOne Recognize spike</h1>
+  <p>Two runs: <a href="?">plain</a> and <a href="?strict">strict (Datadog logging refused by CSP)</a>. Keep DevTools &rarr; Network open and note every host the SDK contacts.</p>
+  <p class="warn">Owner only. This page talks to the real Recognize service from your browser. Nothing is sent to Muse's server, and nothing is saved except the three settings fields (in this browser's localStorage).</p>
+
+  <fieldset>
+    <legend>Settings (from the Recognize dashboard, Access Control tab)</legend>
+    <label>Customer name <input id="customer" autocomplete="off"></label>
+    <label>Authentication service URL (wss://…; set as both <code>ws-url</code> and <code>service-url</code>) <input id="wsurl" autocomplete="off"></label>
+    <label>JWKS URL, for the verify script only (https://&lt;operation service&gt;/customers/&lt;customer&gt;/.well-known/jwks.json) <input id="jwks" autocomplete="off"></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Run</legend>
+    <label>Username: the PingOne user id (S2: the same id DaVinci's <code>p1UserId</code> enrolled) <input id="username" autocomplete="off"></label>
+    <label>Component
+      <select id="component"><option value="kl-auth">kl-auth (authenticate)</option><option value="kl-enroll">kl-enroll (enroll)</option></select>
+    </label>
+    <label>Transaction data (signed into the JWT; a sample booking approval, fresh nonce each load)
+      <textarea id="td"></textarea>
+    </label>
+    <button id="start">Start capture</button><button id="reset">Reset</button>
+  </fieldset>
+
+  <div id="stage"></div>
+
+  <h2>Results (copy this block into the spike file; it holds no JWT and masks the user id)</h2>
+  <pre id="out">Not run yet.</pre>
+  <button id="copyjwt" disabled>Copy JWT for the verify script</button>
+  <span id="copied" aria-live="polite"></span>
+
+<script type="module">
+const SDK = 'https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/index.js';
+const $ = (id) => document.getElementById(id);
+const KEEP = ['customer', 'wsurl', 'jwks'];
+for (const k of KEEP) { $(k).value = localStorage.getItem(`recognize-spike-${k}`) ?? ''; $(k).addEventListener('change', () => localStorage.setItem(`recognize-spike-${k}`, $(k).value.trim())); }
+
+const rand = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+$('td').value = JSON.stringify({ v: 1, purpose: 'approve_booking', challengeId: `spike-${rand().slice(0, 12)}`, tool: 'book_airline_flight', flight_number: 'SH103', amount: 480, sub: '<the PingOne user id>', agent: 'muse-agent', nonce: rand() }, null, 1);
+
+let jwt = null;
+const log = [];
+const mask = (s) => (s && s.length > 8 ? `${s.slice(0, 4)}…${s.slice(-4)} (${s.length} chars)` : s ? '(short value)' : '(empty)');
+function env() {
+  return {
+    page: location.origin + location.pathname, strictCsp: new URLSearchParams(location.search).has('strict'), cspBlocked: [...new Set(window.__cspBlocked)],
+    isSecureContext, crossOriginIsolated, sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
+    userAgent: navigator.userAgent,
+    sdk: SDK,
+  };
+}
+function b64json(part) {
+  const s = part.replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0))));
+}
+function summarise(token) {
+  const [h, p, sig] = token.split('.');
+  const header = b64json(h); const payload = b64json(p);
+  const now = Math.floor(Date.now() / 1000);
+  // Claim values that identify the user are masked; everything else is shown so the gateway check can be designed.
+  const shown = {};
+  for (const [k, v] of Object.entries(payload)) shown[k] = ['sub', 'username', 'userId', 'p1UserId'].includes(k) && typeof v === 'string' ? mask(v) : v;
+  return { jwtLength: token.length, parts: token.split('.').length, signatureLength: sig?.length ?? 0, header, claimNames: Object.keys(payload), claims: shown, hasJti: 'jti' in payload, ageSeconds: payload.iat ? now - payload.iat : null, expiresInSeconds: payload.exp ? payload.exp - now : null };
+}
+let lastExtra = {};
+function render(extra) {
+  lastExtra = extra;
+  $('out').textContent = JSON.stringify({ when: new Date().toISOString(), settings: { customer: $('customer').value ? '(set)' : '(empty)', wsUrl: $('wsurl').value.replace(/^(wss?:\/\/[^/]+).*/, '$1') || '(empty)' }, username: mask($('username').value.trim()), component: $('component').value, env: env(), events: log, ...extra }, null, 2);
+}
+
+let loaded = null;
+function loadSdk() {
+  loaded ??= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.type = 'module'; s.crossOrigin = 'anonymous';
+    s.integrity = 'sha512-ihsvn61JAQ2AVabXznTooDHwqxeOvqUbxfREHiK5RUKEF6qRZIfxrJD51KCHbAyn11OlbHTvXm7lCYGtmC3WjQ==';
+    s.src = SDK;
+    s.onload = () => resolve(); s.onerror = () => reject(new Error('SDK script failed to load (network, CORS or integrity)'));
+    document.head.append(s);
+  });
+  return loaded;
+}
+
+$('start').addEventListener('click', async () => {
+  log.length = 0; jwt = null; $('copyjwt').disabled = true; $('stage').replaceChildren();
+  const tag = $('component').value;
+  try {
+    let td = $('td').value.trim();
+    try { td = JSON.stringify(JSON.parse(td)); } catch { /* sent as typed */ }
+    const t0 = performance.now();
+    await loadSdk();
+    log.push({ at: 'sdk-loaded', ms: Math.round(performance.now() - t0), defined: { 'kl-auth': !!customElements.get('kl-auth'), 'kl-enroll': !!customElements.get('kl-enroll'), 'kl-auth-or-enroll': !!customElements.get('kl-auth-or-enroll') } });
+    const el = document.createElement(tag);
+    const attrs = { customer: $('customer').value.trim(), username: $('username').value.trim(), 'ws-url': $('wsurl').value.trim(), 'service-url': $('wsurl').value.trim(), 'transaction-data': td, lang: 'en', size: '375', theme: 'light' };
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.setAttribute('enable-camera-instructions', '');
+    el.addEventListener('success', (e) => {
+      jwt = e.detail?.jwt ?? null;
+      log.push({ at: 'success', detailKeys: Object.keys(e.detail ?? {}), gotJwt: !!jwt });
+      $('copyjwt').disabled = !jwt;
+      let summary = null;
+      try { summary = jwt ? summarise(jwt) : null; } catch (err) { summary = { decodeError: String(err.message) }; }
+      render({ jwt: summary, transactionDataSent: JSON.parse(td) });
+    });
+    el.addEventListener('error', (e) => { log.push({ at: 'error', message: e.message ?? null, detail: e.detail ?? null }); render({}); });
+    for (const name of ['video-frame-quality']) el.addEventListener(name, () => { if (!log.some((x) => x.at === name)) log.push({ at: name }); });
+    $('stage').append(el);
+    log.push({ at: 'element-attached', tag });
+    render({});
+  } catch (err) {
+    log.push({ at: 'failed', message: String(err.message) }); render({});
+  }
+});
+$('reset').addEventListener('click', () => location.reload());
+$('copyjwt').addEventListener('click', async () => {
+  if (!jwt) return;
+  await navigator.clipboard.writeText(jwt);
+  $('copied').textContent = 'Copied. Paste it into the verify script only, never into chat or a file.';
+});
+document.addEventListener('securitypolicyviolation', () => setTimeout(() => render(lastExtra), 0));
+render({});
+</script>
+</body>
+</html>
