@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createFaceCheck, makeScrub } from '../../public/face-check-page.js';
 
 const html = readFileSync(path.join(process.cwd(), 'public', 'face-check.html'), 'utf8');
-const UID = '7f3c2a10-1111-4abc-9def-0123456789ab';
+const UID = '00000000-1111-4abc-9def-0123456789ab';
 const READY = { enabled: true, customer: 'Example-Co', serviceUrl: 'wss://a.keyless.technology', username: UID };
 
 function page({ configs, sdk = () => Promise.resolve() }) {
@@ -51,7 +51,7 @@ describe('Diagnostics never shows the user id (review 3)', () => {
     const scrub = makeScrub(() => [UID]);
     const out = scrub(`{"username":"${UID}","customer":"Example-Co"}`);
     expect(out).not.toContain(UID);
-    expect(out).toContain('7f3c…89ab');
+    expect(out).toContain('0000…89ab');
   });
   it('a WebSocket address with the id in it is masked in the Diagnostics block', async () => {
     const t = page({ configs: [READY] });
