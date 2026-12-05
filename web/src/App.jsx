@@ -10,7 +10,7 @@ import BookFlight from './BookFlight.jsx';
 import GatewayTrace from './gateway-trace/GatewayTrace.jsx';
 import { exchangesOf } from './gatewayExchanges.js';
 import Json from './components/JsonPane.jsx';
-import FaceCheckModal, { ApproveButtons } from './FaceCheck.jsx';
+import FaceCheckModal, { ApproveButtons, RealFaceApproval, realFaceSteps } from './FaceCheck.jsx';
 // Loaded when someone signs in: it carries Ping's DaVinci client SDK.
 const SignInModal = lazy(() => import('./SignInModal.jsx'));
 import Frame, { PageTitle } from './Frame.jsx';
@@ -181,6 +181,8 @@ export default function App() {
   const [via, setVia] = useState('muse');
   const [consentAsk, setConsentAsk] = useState(null);
   const [faceAsk, setFaceAsk] = useState(null);
+  const [realFace, setRealFace] = useState(null);
+  const [realFaceNote, setRealFaceNote] = useState(null);
   const feedEnd = useRef(null);
   const refresh = useCallback(async () => {
     try {
@@ -325,6 +327,13 @@ export default function App() {
   // A held call: approve on the phone (simulated CIBA) or with a face check (simulated PingOne Recognize). The face check shows what it signs;
   // no match leaves the call held. `hold` is a chat entry or the Book a flight banner: { id, approval? }.
   const approve = (hold, method = 'ciba') => guarded(async () => {
+    // Real: the real scanner in the face dialog. The latest result shows on the Book a flight banner (the chat is not shown in Real); the
+    // booking stays held (the gateway check is not built).
+    if (hold.real && method === 'face') {
+      await new Promise((close) => setRealFace({ transaction: hold.approval?.transaction, onResult: (r) => { const lines = realFaceSteps(r); setRealFaceNote({ holdId: hold.id, lines }); }, close }));
+      setRealFace(null);
+      return;
+    }
     let body = {};
     if (method === 'face') {
       const answer = await new Promise((resolve) => setFaceAsk({ title: 'Approve with your face', prompt: 'Personal Agent is waiting for your approval. Approve this call with a face check.', transaction: hold.approval?.transaction, declineLabel: 'Not now', testId: 'approve-face-modal', resolve }));
@@ -394,6 +403,7 @@ export default function App() {
     <Frame brand={session.customer?.brandName ?? 'Personal Agent'} mode={live ? 'real' : 'mock'} current="agent" menu={menu} modeLines={modeLines} modeKey="muse-mode">
       {consentAsk && <ConsentModal ask={consentAsk} />}
       {faceAsk && <FaceCheckModal ask={faceAsk} />}
+      {realFace && <RealFaceApproval ask={realFace} />}
       <div className={live ? 'app app--live' : 'app'}>
       <nav className="rail" aria-label="Sections">
         <span className="rail-logo" aria-hidden="true">M</span>
@@ -574,7 +584,7 @@ export default function App() {
       )}
 
       <div className="flow-row">
-        <BookFlight session={session} api={api} busy={busy} guarded={guarded} signInWith={signInWith} bookMock={bookMock} onReset={reset} onTierChanged={refresh} onApprove={approve} />
+        <BookFlight session={session} api={api} busy={busy} guarded={guarded} signInWith={signInWith} bookMock={bookMock} onReset={reset} onTierChanged={refresh} onApprove={approve} faceNote={realFaceNote} />
       </div>
 
       {session.signedIn && (

@@ -68,3 +68,14 @@ export function recognizeWebConfig(env = {}) {
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.keyless\.technology$/.test(u.hostname)) return null;
   return { customer, serviceUrl: `${u.protocol}//${u.host}` };
 }
+
+// Real: a booking the real gateway held (HTTP 428). Muse keeps one such hold per workspace, built from the call it sent and the gateway's answer,
+// never from a request. `realApprovalFields` is what the dialog shows; `realApprovalTransaction` is what PingOne Recognize is asked to sign (the
+// SDK's transaction-data, returned in the JWT's `td` claim), with a fresh time and nonce on every call (each Start). The gateway's check of the
+// signed result (spec criteria 6-11) is not built, so a match leaves the booking held.
+export function realApprovalFields(hold) {
+  return { v: 1, purpose: 'approve_booking', challengeId: hold.challengeId, tool: hold.tool, flight_number: hold.args.flight_number, amount: hold.args.amount, sub: hold.sub, agent: hold.agent };
+}
+export function realApprovalTransaction(hold, now = Date.now()) {
+  return { ...realApprovalFields(hold), iat: Math.floor(now / 1000), nonce: randomBytes(12).toString('hex') };
+}

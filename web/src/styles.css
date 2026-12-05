@@ -365,6 +365,7 @@ button.approve { border-radius: 8px; width: 100%; }
 .face-tx { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .face-tx p { margin: 0 0 6px; }
 .face-tx__list { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+.face-frame { display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .face-tx__list div { display: contents; }
 .face-tx__list dt { color: var(--muted); }
 .face-tx__list dd { margin: 0; overflow-wrap: anywhere; }
@@ -563,6 +564,7 @@ h2.undetected, .agent-note.undetected { color: var(--undetected-text); }
 .bk-banner--info { border-color: var(--accent); }
 .bk-sub { font-weight: 700; }
 .bk-lines { padding-left: 20px; }
+.bk-face { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .bk-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .bk-chip { display: inline-block; border: 1px solid var(--control-border); border-radius: 999px; padding: 1px 10px; font-size: calc(14px * var(--fs, 1)); background: var(--surface); color: var(--text); }
 .bk-chip--sim { font-weight: 700; }

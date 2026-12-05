@@ -29,10 +29,11 @@ function visitor(base) {
   };
   return { get: (p) => call('GET', p), post: (p, b) => call('POST', p, b ?? {}) };
 }
-async function liveBoot(extraEnv) {
+async function liveBoot(extraEnv, callReply = null) {
   const routes = {
     [GW]: (init) => {
       if (!init.headers.authorization) return json(401, {}, { 'www-authenticate': 'Bearer resource_metadata="https://gw.example/.well-known/oauth-protected-resource/pft/mcp"' });
+      if (callReply && JSON.parse(init.body).method === 'tools/call') return callReply(init);
       return json(200, { result: { tools: [{ name: 'book_airline_flight' }] } }, { 'mcp-session-id': 's1' });
     },
     'https://gw.example/.well-known/oauth-protected-resource/pft/mcp': () => json(200, { authorization_servers: ['https://gw.example/pft'] }),
@@ -103,5 +104,106 @@ test('Review 1: the lab switched to Mock, then Reset: the page stays off (realNo
     assert.deepEqual((await t.v.get('/api/recognize/config')).json, { enabled: false, reason: 'mock' });
     await t.v.post('/api/gateway-mode', { mode: 'live' });
     assert.deepEqual((await t.v.get('/api/recognize/config')).json, { enabled: false, reason: 'mock' }, 'the workspace alone cannot turn it on while the lab is in Mock');
+  } finally { await t.app.close(); }
+});
+
+// ---- Real face approval of a booking the gateway held (spec "Real face approval in the booking flow") ----------------------------
+const HELD = () => json(428, { error: 'hitl_required', hitl: true, decision: 'PERMIT', challengeId: 'gw-challenge-1' });
+async function heldBooking(callReply = HELD) {
+  let reply = callReply;
+  const t = await liveBoot(RECOGNIZE, (init) => reply(init));
+  await t.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH103', channel: 'agent' });
+  assert.equal((await t.signIn()).status, 200);
+  return { ...t, setReply: (r) => { reply = r; } };
+}
+
+test('A1: Mock answers mock to the approval route and makes no outbound call', async () => {
+  const app = await boot(RECOGNIZE);
+  try {
+    const v = visitor(app.base);
+    assert.deepEqual((await v.post('/api/recognize/approval')).json, { enabled: false, reason: 'mock' });
+    const ng = await v.get('/api/netguard');
+    assert.equal(ng.json.attempts ?? ng.json.blocked ?? 0, 0);
+  } finally { await app.close(); }
+});
+
+test('A2: a Real 428 is a hold; the approval route signs its fields for the session user, a new nonce each call, nothing from the body', async () => {
+  const t = await heldBooking();
+  try {
+    const s = (await t.v.get('/api/session')).json;
+    assert.equal(s.booking.status, 'consent_pending');
+    assert.match(s.booking.holdId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(s.booking.approval.transaction, { v: 1, purpose: 'approve_booking', challengeId: 'gw-challenge-1', tool: 'book_airline_flight', flight_number: 'SH103', amount: 480, sub: 'p1-user-sam', agent: 'client1' });
+    const a = await t.v.post('/api/recognize/approval', { sub: 'someone-else', flight_number: 'SH999', amount: 1, challengeId: 'x' });
+    assert.equal(a.status, 200);
+    assert.equal(a.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(Object.keys(a.json).sort(), ['customer', 'enabled', 'serviceUrl', 'transactionData', 'username']);
+    assert.equal(a.json.username, 'p1-user-sam');
+    const tx = JSON.parse(a.json.transactionData);
+    const { iat, nonce, ...fields } = tx;
+    assert.deepEqual(fields, s.booking.approval.transaction, 'the hold\'s fields, not the body\'s');
+    assert.ok(Math.abs(iat - Date.now() / 1000) < 5);
+    assert.match(nonce, /^[0-9a-f]{24}$/);
+    const b = JSON.parse((await t.v.post('/api/recognize/approval')).json.transactionData);
+    assert.notEqual(b.nonce, nonce, 'each Start gets a fresh nonce');
+    assert.ok(!JSON.stringify(a.json).includes(AGENT_TOKEN), 'no token');
+  } finally { await t.app.close(); }
+});
+
+test('A2: a 428 without a plain gateway challenge id uses Muse\'s hold id', async () => {
+  const t = await heldBooking(() => json(428, { error: 'hitl_required', challengeId: 'has spaces <x>' }));
+  try {
+    const s = (await t.v.get('/api/session')).json;
+    assert.equal(s.booking.approval.transaction.challengeId, s.booking.holdId);
+  } finally { await t.app.close(); }
+});
+
+test('A3: no hold is 409 no_hold: before any booking, after a 403 or a 200 booking, after Reset, after a switch to Mock', async () => {
+  const t = await liveBoot(RECOGNIZE, () => json(428, { error: 'hitl_required' }));
+  try {
+    assert.equal((await t.signIn()).status, 200);
+    let r = await t.v.post('/api/recognize/approval');
+    assert.equal(r.status, 409); assert.deepEqual(r.json, { enabled: false, reason: 'no_hold' });
+  } finally { await t.app.close(); }
+  for (const reply of [
+    () => json(403, { error: 'access_denied', decision: 'DENY' }),
+    () => json(200, { jsonrpc: '2.0', id: 3, result: { content: [{ type: 'text', text: '{"booked":true,"confirmationNumber":"CNF1","fare":480}' }] } }),
+  ]) {
+    const h = await heldBooking();
+    try {
+      assert.equal((await h.v.post('/api/recognize/approval')).status, 200, 'held first');
+      h.setReply(reply);
+      await h.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH103', channel: 'agent' });
+      const s = (await h.v.get('/api/session')).json;
+      assert.equal(s.booking.holdId, undefined);
+      assert.equal((await h.v.post('/api/recognize/approval')).status, 409);
+    } finally { await h.app.close(); }
+  }
+  const h = await heldBooking();
+  try {
+    await h.v.post('/api/mode', { source: 'mock' });
+    assert.deepEqual((await h.v.post('/api/recognize/approval')).json, { enabled: false, reason: 'mock' });
+    await h.v.post('/api/reset');
+    await h.v.post('/api/gateway-mode', { mode: 'live' });
+    assert.equal((await h.v.post('/api/recognize/approval')).json.reason, 'mock', 'still Mock: realNow, not the workspace alone');
+  } finally { await h.app.close(); }
+  const g = await heldBooking();
+  try {
+    await g.v.post('/api/gateway-mode', { mode: 'live' });
+    assert.equal((await g.v.post('/api/recognize/approval')).json.username, null, 'the switch signs out');
+    await g.v.post('/api/discover'); await g.v.post('/api/live/register');
+    assert.equal((await g.signIn()).status, 200);
+    const r = await g.v.post('/api/recognize/approval');
+    assert.equal(r.status, 409, 'signed in again: the old hold is gone');
+    assert.equal(r.json.transactionData, undefined);
+  } finally { await g.app.close(); }
+});
+
+test('Real without Recognize settings: the approval route says not_configured even with a hold', async () => {
+  const t = await liveBoot({}, HELD);
+  try {
+    await t.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH103', channel: 'agent' });
+    await t.signIn();
+    assert.deepEqual((await t.v.post('/api/recognize/approval')).json, { enabled: false, reason: 'not_configured' });
   } finally { await t.app.close(); }
 });

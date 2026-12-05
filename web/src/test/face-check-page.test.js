@@ -5,16 +5,18 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createFaceCheck, makeScrub } from '../../public/face-check-page.js';
 
+const approveHtml = readFileSync(path.join(process.cwd(), 'public', 'face-approve.html'), 'utf8');
+
 const html = readFileSync(path.join(process.cwd(), 'public', 'face-check.html'), 'utf8');
 const UID = '00000000-1111-4abc-9def-0123456789ab';
 const READY = { enabled: true, customer: 'Example-Co', serviceUrl: 'wss://a.keyless.technology', username: UID };
 
-function page({ configs, sdk = () => Promise.resolve() }) {
-  document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script type="module">'));
+function page({ configs, sdk = () => Promise.resolve(), approval = false, onResult = null, markup = html }) {
+  document.body.innerHTML = markup.slice(markup.indexOf('<body>') + 6, markup.indexOf('<script type="module">'));
   const queue = [...configs];
   const fetchConfig = vi.fn(async () => (queue.length > 1 ? queue.shift() : queue[0]));
   const loadSdk = vi.fn(sdk);
-  const fc = createFaceCheck({ doc: document, win: window, fetchConfig, loadSdk });
+  const fc = createFaceCheck({ doc: document, win: window, fetchConfig, loadSdk, approval, onResult });
   return { fc, fetchConfig, loadSdk, $: (id) => document.getElementById(id) };
 }
 const scanner = () => document.querySelector('#fc-stage kl-auth, #fc-stage kl-enroll');
@@ -109,5 +111,57 @@ describe('error codes with a reason keep their meaning (review 7)', () => {
     expect(t.$('fc-result').textContent).toContain('Recognize refused the request');
     expect(t.$('fc-result').textContent).toContain('(Recognize code: SERVER_INVALID_REQUEST)');
     expect(t.fc.busy).toBe(false);
+  });
+});
+
+describe('A5: approval mode (face-approve.html in the booking dialog)', () => {
+  const TXD = JSON.stringify({ v: 1, purpose: 'approve_booking', challengeId: 'gw-1', flight_number: 'SH103', amount: 480, sub: UID, iat: 1, nonce: 'ab'.repeat(12) });
+  const APPROVE = { ...READY, transactionData: TXD };
+  const enc = (o) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const jwtWith = (td) => `${enc({ alg: 'ES256', kid: 'FACE' })}.${enc({ sub: UID, iat: 1, ...(td === undefined ? {} : { td }) })}.c2ln`;
+  it('Check signs the transaction the server issued, and reports a match without the JWT', async () => {
+    const onResult = vi.fn();
+    const t = page({ configs: [APPROVE], approval: true, onResult, markup: approveHtml });
+    await t.fc.load(); await t.fc.start();
+    expect(scanner().tagName).toBe('KL-AUTH');
+    expect(scanner().getAttribute('transaction-data')).toBe(TXD);
+    const token = jwtWith(TXD);
+    fire(scanner(), 'success', { jwt: token });
+    expect(onResult).toHaveBeenCalledWith({ ok: true, mode: 'auth', title: 'Face recognised', signedMatches: true });
+    expect(JSON.stringify(onResult.mock.calls)).not.toContain('c2ln');
+    expect(t.$('fc-result').textContent).toContain('The booking is still held');
+  });
+  it('a JWT whose td is not the issued transaction is reported as not matching', async () => {
+    const onResult = vi.fn();
+    const t = page({ configs: [APPROVE], approval: true, onResult, markup: approveHtml });
+    await t.fc.load(); await t.fc.start();
+    fire(scanner(), 'success', { jwt: jwtWith('{"other":1}') });
+    expect(onResult.mock.calls[0][0].signedMatches).toBe(false);
+    await t.fc.start();
+    fire(scanner(), 'success', { jwt: jwtWith(undefined) });
+    expect(onResult.mock.calls[1][0].signedMatches).toBe(false);
+  });
+  it('Enrol sends no transaction; an error is reported with its code', async () => {
+    const onResult = vi.fn();
+    const t = page({ configs: [APPROVE], approval: true, onResult, markup: approveHtml });
+    await t.fc.load(); t.fc.setAction('enroll'); await t.fc.start();
+    expect(scanner().tagName).toBe('KL-ENROLL');
+    expect(scanner().hasAttribute('transaction-data')).toBe(false);
+    fire(scanner(), 'error', { message: 'SERVER_INVALID_REQUEST' });
+    expect(onResult).toHaveBeenCalledWith({ ok: false, mode: 'enroll', title: 'Recognize refused the request', code: 'SERVER_INVALID_REQUEST' });
+  });
+  it('nothing held, or held for another user: no scan, and a plain notice', async () => {
+    for (const [reason, text] of [['no_hold', 'Nothing is waiting for approval'], ['other_user', 'This booking was held for another user']]) {
+      const t = page({ configs: [{ enabled: false, reason }], approval: true, markup: approveHtml });
+      await t.fc.load(); await t.fc.start();
+      expect(t.loadSdk).not.toHaveBeenCalled();
+      expect(t.$('fc-state').textContent).toContain(text);
+      expect(t.$('fc-start').getAttribute('aria-disabled')).toBe('true');
+    }
+  });
+  it('the test page ignores transactionData: it signs its own test transaction', async () => {
+    const t = page({ configs: [APPROVE] });
+    await t.fc.load(); await t.fc.start();
+    expect(JSON.parse(scanner().getAttribute('transaction-data')).purpose).toBe('face_check_test');
   });
 });

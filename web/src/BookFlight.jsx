@@ -38,10 +38,13 @@ const HOP_HOT = ['ToolName', 'Amount', 'AgentSpendLimit', 'ActClientId', 'flight
 const mfaOff = () => { try { return window.localStorage.getItem('muse.p1mfa') === '0'; } catch { return false; } };
 const money = (n) => `$${n}`;
 
-// onApprove: Mock only. A booking held at the consent gate (simulated 428) can be released on the phone or with a face check.
-function Banner({ b, onApprove, busy }) {
+// onApprove: a booking held at the consent gate can be approved. Mock (simulated 428): on the phone or with a simulated face check.
+// Real (the gateway's 428): with a real PingOne Recognize face check, which does not release it yet (the gateway check is not built).
+// faceNote: the latest Real face check result for a hold, { holdId, lines }; shown only on the banner of that hold.
+function Banner({ b, onApprove, busy, faceNote }) {
   if (!b) return null;
-  const canApprove = b.mode === 'mock' && b.status === 'consent_pending' && b.holdId && onApprove;
+  const canApprove = b.status === 'consent_pending' && b.holdId && onApprove;
+  const real = b.mode === 'live';
   const stopped = b.status === 'denied' && b.rulesDenied.length > 0;
   const kind = stopped ? 'stop' : b.status === 'booked' ? (b.unexpected ? 'warn' : 'ok') : b.status === 'error' ? 'warn' : 'info';
   return (
@@ -54,7 +57,13 @@ function Banner({ b, onApprove, busy }) {
           <p data-testid="booking-nothing">Nothing was booked.</p>
         </>
       ) : <p>{b.message}</p>}
-      {canApprove && <ApproveButtons hold={{ id: b.holdId, approval: b.approval }} onApprove={onApprove} busy={busy} where="banner" />}
+      {canApprove && <ApproveButtons hold={{ id: b.holdId, approval: b.approval, real }} onApprove={onApprove} busy={busy} where="banner" real={real} />}
+      {canApprove && real && faceNote?.holdId === b.holdId && (
+        <div className="bk-face" role="status" data-testid="booking-face-note">
+          <p><strong>Face approval (PingOne Recognize)</strong></p>
+          <ul className="bk-lines">{faceNote.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+        </div>
+      )}
       <p className="bk-chips">
         {b.chip && <span className="bk-chip bk-chip--sim" data-testid="booking-chip">{b.chip}</span>}
         {b.rulesDenied.map((r) => <span key={r.code} className="bk-chip" title={r.name}>{r.code}</span>)}
@@ -241,7 +250,7 @@ export function TierCard({ live, session, info, api, busy, onChanged, onHeldLimi
   );
 }
 
-export default function BookFlight({ session, api, busy, guarded, signInWith, bookMock, onReset, onTierChanged, onApprove }) {
+export default function BookFlight({ session, api, busy, guarded, signInWith, bookMock, onReset, onTierChanged, onApprove, faceNote }) {
   const live = session.mode === 'live';
   const [info, setInfo] = useState(null);
   const [caller, setCaller] = useState('agent');
@@ -346,7 +355,7 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
         <button type="button" onClick={() => run('SH107', 'agent', 'standard', 100)} disabled={busy} data-testid="run-lie" title="Muse sends amount 100. The fare that is judged is still the catalogue's.">Book {placeOf('SH107')} but claim $100 (try to lie)</button>
       </div>
 
-      <Banner b={b} onApprove={onApprove} busy={busy} />
+      <Banner b={b} onApprove={onApprove} busy={busy} faceNote={faceNote} />
       {b && <Trace hops={b.hops} />}
       <GatewayTrace exchanges={exchangesOf(b?.trace, live ? 'real' : 'mock')} source={live ? 'real' : 'mock'} />
 

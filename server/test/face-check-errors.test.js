@@ -81,3 +81,17 @@ test('Review 8: a payload or header that is valid JSON but not an object is unre
     assert.deepEqual(describeRecognizeJwt(`${enc(h)}.${enc(p)}.sig`), { ok: false, reason: 'unreadable' }, JSON.stringify([h, p]));
   }
 });
+
+test('A4: the booking approval frame (face-approve.html) has the same pins: SDK integrity, a CSP without Datadog, no SDK tag, results to its own origin', () => {
+  const html = readFileSync(new URL('../../web/public/face-approve.html', import.meta.url), 'utf8');
+  const test = readFileSync(new URL('../../web/public/face-check.html', import.meta.url), 'utf8');
+  const meta = (h) => h.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.equal(meta(html), meta(test), 'the same policy as the test page');
+  const connect = meta(html).split(';').map((x) => x.trim()).find((x) => x.startsWith('connect-src'));
+  assert.ok(!/datadog|https:(\s|$)|\*(\s|$)/.test(connect), connect);
+  const map = (h) => h.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1];
+  assert.equal(map(html), map(test), 'the same integrity map');
+  assert.ok(!/<script[^>]+cloudfront/.test(html), 'no SDK script tag in the markup');
+  assert.match(html, /createFaceCheck\(\{ doc: document, win: window, approval: true, onResult: post \}\)/);
+  assert.match(html, /postMessage\(\{ type: 'muse-face-approval', \.\.\.r \}, window\.location\.origin\)/, 'never to "*"');
+});
