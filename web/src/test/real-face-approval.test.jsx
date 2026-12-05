@@ -125,7 +125,7 @@ describe('A7: the Book a flight banner of a Real hold', () => {
     const steps = within(how).getAllByRole('listitem');
     expect(steps).toHaveLength(4);
     await waitFor(() => expect(steps[0]).toHaveTextContent('Run row 1 (Boston, $480, AI agent)'));
-    expect(steps[1]).toHaveTextContent('Approve with your face (PingOne Recognize)');
+    expect(steps[1]).toHaveTextContent('Approve with your face (PingOne Recognize)'); expect(steps[1]).toHaveTextContent('default $500 agent limit');
     expect(steps[2]).toHaveTextContent('Enrol'); expect(steps[2]).toHaveTextContent('Check');
     expect(steps[3]).toHaveTextContent('stays held even after a match');
     unmount();

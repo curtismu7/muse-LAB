@@ -28,6 +28,8 @@ const ROWS = [
   { n: 9, caller: 'agent', flight: 'SH107', member: 'standard' },
   { n: 10, caller: 'human', flight: 'SH107', member: 'none' },
 ];
+// The row the Real face-approval steps point at: the first agent row (held at the consent gate when it passes both rules).
+const HOWTO_ROW = ROWS.find((r) => r.caller === 'agent');
 // Real: what the demo user's airlineMemberTier must be for the row to behave as listed (the owner flips it in the PingOne tenant).
 const REAL_TIER = { premium: 'Premier Gold expected', standard: 'Premier Silver expected', none: 'no airlineMemberTier expected' };
 
@@ -348,8 +350,8 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
         <div className="bk-howto" data-testid="face-howto">
           <h3>Try face approval (PingOne Recognize)</h3>
           <ol className="small">
-            <li>Run row 1 ({placeOf('SH103')}{fares.SH103 !== undefined ? `, ${money(fares.SH103)}` : ''}, AI agent). The first time, sign in when asked, then press Run again.</li>
-            <li>The gateway holds it (HTTP 428). On the result below, press <strong>Approve with your face (PingOne Recognize)</strong>.</li>
+            <li>Run row {HOWTO_ROW.n} ({placeOf(HOWTO_ROW.flight)}{fares[HOWTO_ROW.flight] !== undefined ? `, ${money(fares[HOWTO_ROW.flight])}` : ''}, AI agent). The first time, sign in when asked, then press Run again.</li>
+            <li>It passes both rules within the default {money(info?.rules?.agentLimit ?? 500)} agent limit, so the gateway holds it (HTTP 428). If Test controls shows a lower limit, it is blocked instead. On the result below, press <strong>Approve with your face (PingOne Recognize)</strong>.</li>
             <li>The first time, choose <strong>Enrol</strong>, press Start and follow the scanner. Then choose <strong>Check</strong> and press Start.</li>
             <li>The result shows on the booking. It stays held even after a match: the gateway does not check face approvals yet, so nothing is booked.</li>
           </ol>

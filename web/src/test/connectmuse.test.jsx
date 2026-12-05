@@ -130,7 +130,7 @@ describe('Connect muse.ai card', () => {
     expect(EXAMPLE_PROMPTS).toEqual(['Book me a flight to London for $620 tomorrow', 'Book me a flight to Denver for $450 tomorrow', 'Book me a flight to Denver tomorrow', 'Book me a flight to Seattle for $500 tomorrow', 'List the flights I can book', 'How many points do I have?']);
     EXAMPLE_PROMPTS.slice(0, 4).forEach((p) => { expect(p).toMatch(/ to \w+/); expect(p).toMatch(/ tomorrow$/); });
     EXAMPLE_PROMPTS.forEach((p, i) => expect(screen.getByTestId(`cm-example-${i}`)).toHaveTextContent(p));
-    const outcomes = ["Blocked by the default $500 limit. Books if the demo user's limit is $620 or more", 'Booked at your $450, noting the airline lists $180.', "Booked at the airline's $180.", 'Booked: exactly at the default limit.', 'Lists the flights and their prices.', 'Shows your points balance.'];
+    const outcomes = ['Blocked by the default $500 limit. With a limit of $620 or more (Test controls under Book a flight) it goes through: booked, or held for approval.', 'Booked at your $450, noting the airline lists $180.', "Booked at the airline's $180.", 'Booked: exactly at the default limit.', 'Lists the flights and their prices.', 'Shows your points balance.'];
     outcomes.forEach((o, i) => expect(screen.getByTestId(`cm-example-outcome-${i}`)).toHaveTextContent(o));
     fireEvent.click(screen.getByTestId('cm-example-copy-1'));
     await waitFor(() => expect(write).toHaveBeenCalledWith('Book me a flight to Denver for $450 tomorrow'));
