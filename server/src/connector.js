@@ -174,6 +174,7 @@ export function bookingToolResult(bk, flight, { bridge = false, limit = null, pl
 const PASS_ITEMS = 5;
 const PASS_CHARS = 4000;
 export const NOT_CONFIRMED = 'The airline system answered (not a confirmed booking):';
+export const OPEN_FARE_NOTE = 'This demo airline does not take a travel date. A booking at your price is stored on its open-fare flight, with a placeholder route and date, so they are not shown here.';
 export const scrubAnswer = (t) => String(t)
   .replace(/\bBearer\s+[\w~+/.=-]{8,}/gi, 'Bearer [redacted]')
   .replace(/\b((?:refresh|access)_token["']?\s*[:=]\s*["']?)[\w~+/.=-]{8,}/gi, '$1[redacted]')
@@ -191,7 +192,10 @@ export function passThroughResult(bk, flight, body, redact = (x) => x, plan = nu
   const items = answerItems(body);
   if (!items) return null;
   const isError = body.result.isError === true;
-  const head = bk.status === 'booked' && !isError ? bookingToolResult(bk, flight, { plan }).content[0].text : NOT_CONFIRMED;
+  const booked = bk.status === 'booked' && !isError;
+  const head = booked ? bookingToolResult(bk, flight, { plan }).content[0].text : NOT_CONFIRMED;
+  // A booking at a stated price is stored on the open-fare flight, whose route and date are placeholders: the airline's answer would read as the trip booked, so it is replaced (owner 2026-12-05).
+  if (booked && plan?.source === 'stated') return { content: [head, OPEN_FARE_NOTE].map((text) => ({ type: 'text', text })), isError };
   return { content: [head, ...items.map((t) => scrubAnswer(redact(t)).slice(0, PASS_CHARS))].map((text) => ({ type: 'text', text })), isError };
 }
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];

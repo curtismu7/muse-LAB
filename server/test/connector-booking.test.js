@@ -518,3 +518,26 @@ test('the tool descriptions and list_flights are honest about the price: a state
     assert.ok(!/SH000/.test(JSON.stringify(book)) && !/SH000/.test(text(await a.call('list_flights', {}))), 'the open-fare id is internal; the agent is never told it');
   } finally { await a.close(); }
 });
+
+// Owner 2026-12-05: a booking at a stated price is stored on the airline's open-fare flight, whose route (AUS to "ANY") and date are placeholders. Its own answer then read as the trip
+// that was booked ("SH000, AUS to ANY, March 19 2027" for "London for $620 tomorrow"). Muse keeps its own Booked line (with the reference) and says what the placeholders are instead.
+const airlineAnswer = (args) => json(200, { result: { content: [{ type: 'text', text: JSON.stringify({ booked: true, confirmationNumber: `CONF-${args.flight_number}`, flightNumber: args.flight_number, route: args.flight_number === 'SH000' ? 'AUS to ANY' : 'AUS to LHR', departureTime: '2027-03-19T09:00:00-06:00', arrivalTime: '2027-03-19T11:00:00-06:00', passengers: 1, cabin: 'Economy', amount: args.amount, fare: args.amount, fareSource: 'stated' }) }] } });
+test('book_flight at a stated price: the open-fare placeholders (flight id, route, date) never reach the agent; the reference does, with a plain note', async () => {
+  const a = await boot();
+  try {
+    a.script.book = airlineAnswer;
+    const r = await a.call('book_flight', { destination: 'London', amount: 620 });
+    assert.equal(r.result.isError, false);
+    assert.match(text(r), /^Booked a flight to London for \$620 \(price as you stated it\)\. Booking reference: CONF-SH000\./);
+    assert.doesNotMatch(text(r), /\bANY\b|2027|departure|SH000\b(?!\.)/i);
+    assert.match(text(r), /does not take a travel date/);
+    assert.match(text(r), /placeholder route and date/);
+    // A catalogue booking still passes the airline's own answer through, route and all.
+    const c = await a.call('book_flight', { destination: 'London' });
+    assert.match(text(c), /^Booked a flight to London for \$620 \(airline price\)/); assert.match(text(c), /AUS to LHR/); assert.doesNotMatch(text(c), /placeholder/);
+    // A stated price the airline did not book still shows the airline's answer, so the agent can say why.
+    a.script.book = (args) => json(200, { result: { isError: true, content: [{ type: 'text', text: 'Booking failed: seat map closed' }] } });
+    const e = await a.call('book_flight', { amount: 450 });
+    assert.equal(e.result.isError, true); assert.match(text(e), /seat map closed/); assert.doesNotMatch(text(e), /placeholder/);
+  } finally { await a.close(); }
+});
