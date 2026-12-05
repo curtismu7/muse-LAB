@@ -178,6 +178,15 @@ code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: br
 .badge-blocked { color: var(--bad); }
 
 .prompts { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.prompts-label { align-self: center; }
+/* The All prompts list (criterion 21): a pick sends at once. */
+.all-prompts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.all-prompts select {
+  font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--control-border); border-radius: 8px; padding: 6px 8px;
+  flex: 1 1 16em; min-width: 0; max-width: 100%;
+}
+.all-prompts select:disabled { opacity: 0.5; }
 
 button {
   font: inherit;
