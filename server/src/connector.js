@@ -174,7 +174,18 @@ export function bookingToolResult(bk, flight, { bridge = false, limit = null, pl
 const PASS_ITEMS = 5;
 const PASS_CHARS = 4000;
 export const NOT_CONFIRMED = 'The airline system answered (not a confirmed booking):';
-export const OPEN_FARE_NOTE = 'This demo airline does not take a travel date. A booking at your price is stored on its open-fare flight, with a placeholder route and date, so they are not shown here.';
+// A booking at a stated price goes on the airline's open-fare flight, whose id, route (AUS to "ANY") and times are placeholders that would read as the trip booked (owner 2026-12-05).
+// Those fields are taken out of the airline's answer, which is otherwise passed on as before, and this note says why.
+export const OPEN_FARE_NOTE = 'Bookings at your price use this demo airline\'s open-fare flight, whose flight number, route and times are placeholders, so they are left out. The airline does not take a travel date.';
+const OPEN_FARE_FIELDS = ['flightNumber', 'flight_number', 'route', 'origin', 'destination', 'departureTime', 'arrivalTime', 'departure_time', 'arrival_time'];
+export function withoutPlaceholders(t) {
+  let o;
+  try { o = JSON.parse(t); } catch { return t; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return t;
+  const out = { ...o };
+  for (const k of OPEN_FARE_FIELDS) delete out[k];
+  return JSON.stringify(out);
+}
 export const scrubAnswer = (t) => String(t)
   .replace(/\bBearer\s+[\w~+/.=-]{8,}/gi, 'Bearer [redacted]')
   .replace(/\b((?:refresh|access)_token["']?\s*[:=]\s*["']?)[\w~+/.=-]{8,}/gi, '$1[redacted]')
@@ -192,11 +203,10 @@ export function passThroughResult(bk, flight, body, redact = (x) => x, plan = nu
   const items = answerItems(body);
   if (!items) return null;
   const isError = body.result.isError === true;
-  const booked = bk.status === 'booked' && !isError;
-  const head = booked ? bookingToolResult(bk, flight, { plan }).content[0].text : NOT_CONFIRMED;
-  // A booking at a stated price is stored on the open-fare flight, whose route and date are placeholders: the airline's answer would read as the trip booked, so it is replaced (owner 2026-12-05).
-  if (booked && plan?.source === 'stated') return { content: [head, OPEN_FARE_NOTE].map((text) => ({ type: 'text', text })), isError };
-  return { content: [head, ...items.map((t) => scrubAnswer(redact(t)).slice(0, PASS_CHARS))].map((text) => ({ type: 'text', text })), isError };
+  const head = bk.status === 'booked' && !isError ? bookingToolResult(bk, flight, { plan }).content[0].text : NOT_CONFIRMED;
+  const stated = plan?.source === 'stated';
+  const shown = items.map((t) => scrubAnswer(redact(stated ? withoutPlaceholders(t) : t)).slice(0, PASS_CHARS));
+  return { content: [head, ...shown, ...(stated ? [OPEN_FARE_NOTE] : [])].map((text) => ({ type: 'text', text })), isError };
 }
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const PENDING_MS = 10 * 60 * 1000;

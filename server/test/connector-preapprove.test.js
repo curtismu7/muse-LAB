@@ -474,7 +474,7 @@ test('stated price vs the rule stack: over the limit is blocked with the numbers
     // "Book me a flight for $450".
     r = await stackBook(a, { amount: 450 });
     assert.equal(r.result.isError, false); assert.deepEqual(gwArgs(a), { flight_number: 'SH000', amount: 450 });
-    assert.equal(r.result.content[0].text, 'Booked a flight for $450 (price as you stated it). Booking reference: CONF-STUB-SH000.'); assert.equal(r.result.content[1].text, OPEN_FARE_NOTE); assert.equal(r.result.content.length, 2);
+    assert.equal(r.result.content[0].text, 'Booked a flight for $450 (price as you stated it). Booking reference: CONF-STUB-SH000.'); assert.match(r.result.content[1].text, /"fare":450/); assert.equal(r.result.content.at(-1).text, OPEN_FARE_NOTE);
     // Exactly the limit passes (strictly over is denied).
     r = await stackBook(a, { amount: 500 }); assert.equal(r.result.isError, false);
     r = await stackBook(a, { amount: 500.01 }); assert.equal(r.result.isError, true);
