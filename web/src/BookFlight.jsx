@@ -28,6 +28,8 @@ const ROWS = [
   { n: 9, caller: 'agent', flight: 'SH107', member: 'standard' },
   { n: 10, caller: 'human', flight: 'SH107', member: 'none' },
 ];
+// The row the Real face-approval steps point at: the first agent row (held at the consent gate when it passes both rules).
+const HOWTO_ROW = ROWS.find((r) => r.caller === 'agent');
 // Real: what the demo user's airlineMemberTier must be for the row to behave as listed (the owner flips it in the PingOne tenant).
 const REAL_TIER = { premium: 'Premier Gold expected', standard: 'Premier Silver expected', none: 'no airlineMemberTier expected' };
 
@@ -38,10 +40,13 @@ const HOP_HOT = ['ToolName', 'Amount', 'AgentSpendLimit', 'ActClientId', 'flight
 const mfaOff = () => { try { return window.localStorage.getItem('muse.p1mfa') === '0'; } catch { return false; } };
 const money = (n) => `$${n}`;
 
-// onApprove: Mock only. A booking held at the consent gate (simulated 428) can be released on the phone or with a face check.
-function Banner({ b, onApprove, busy }) {
+// onApprove: a booking held at the consent gate can be approved. Mock (simulated 428): on the phone or with a simulated face check.
+// Real (the gateway's 428): with a real PingOne Recognize face check, which does not release it yet (the gateway check is not built).
+// faceNote: the latest Real face check result for a hold, { holdId, lines }; shown only on the banner of that hold.
+function Banner({ b, onApprove, busy, faceNote }) {
   if (!b) return null;
-  const canApprove = b.mode === 'mock' && b.status === 'consent_pending' && b.holdId && onApprove;
+  const canApprove = b.status === 'consent_pending' && b.holdId && onApprove;
+  const real = b.mode === 'live';
   const stopped = b.status === 'denied' && b.rulesDenied.length > 0;
   const kind = stopped ? 'stop' : b.status === 'booked' ? (b.unexpected ? 'warn' : 'ok') : b.status === 'error' ? 'warn' : 'info';
   return (
@@ -54,7 +59,13 @@ function Banner({ b, onApprove, busy }) {
           <p data-testid="booking-nothing">Nothing was booked.</p>
         </>
       ) : <p>{b.message}</p>}
-      {canApprove && <ApproveButtons hold={{ id: b.holdId, approval: b.approval }} onApprove={onApprove} busy={busy} where="banner" />}
+      {canApprove && <ApproveButtons hold={{ id: b.holdId, approval: b.approval, real }} onApprove={onApprove} busy={busy} where="banner" real={real} />}
+      {canApprove && real && faceNote?.holdId === b.holdId && (
+        <div className="bk-face" role="status" data-testid="booking-face-note">
+          <p><strong>Face approval (PingOne Recognize)</strong></p>
+          <ul className="bk-lines">{faceNote.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+        </div>
+      )}
       <p className="bk-chips">
         {b.chip && <span className="bk-chip bk-chip--sim" data-testid="booking-chip">{b.chip}</span>}
         {b.rulesDenied.map((r) => <span key={r.code} className="bk-chip" title={r.name}>{r.code}</span>)}
@@ -241,7 +252,7 @@ export function TierCard({ live, session, info, api, busy, onChanged, onHeldLimi
   );
 }
 
-export default function BookFlight({ session, api, busy, guarded, signInWith, bookMock, onReset, onTierChanged, onApprove }) {
+export default function BookFlight({ session, api, busy, guarded, signInWith, bookMock, onReset, onTierChanged, onApprove, faceNote }) {
   const live = session.mode === 'live';
   const [info, setInfo] = useState(null);
   const [caller, setCaller] = useState('agent');
@@ -331,9 +342,21 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
       {live && !userOk && <p className="small muted">Sam-direct rows need the user sign-in app (MUSE_USER_CLIENT_ID); it is not configured.</p>}
       <p className="small muted">
         {live
-          ? 'A booking that passes both rules still meets the consent gate: the gateway answers HTTP 428 and nothing is booked yet. Muse does not approve it.'
+          ? 'A booking that passes both rules still meets the consent gate: the gateway answers HTTP 428 and nothing is booked yet.'
           : 'As in Real, an agent\'s booking that passes both rules meets the consent gate (a simulated HTTP 428): nothing is booked until Sam approves it, on the phone (simulated CIBA) or with a face check (simulated PingOne Recognize). A booking Sam makes directly is not held.'}
       </p>
+
+      {live && (
+        <div className="bk-howto" data-testid="face-howto">
+          <h3>Try face approval (PingOne Recognize)</h3>
+          <ol className="small">
+            <li>Run row {HOWTO_ROW.n} ({placeOf(HOWTO_ROW.flight)}{fares[HOWTO_ROW.flight] !== undefined ? `, ${money(fares[HOWTO_ROW.flight])}` : ''}, AI agent). The first time, sign in when asked, then press Run again.</li>
+            <li>It passes both rules within the default {money(info?.rules?.agentLimit ?? 500)} agent limit, so the gateway holds it (HTTP 428). If Test controls shows a lower limit, it is blocked instead. On the result below, press <strong>Approve with your face (PingOne Recognize)</strong>.</li>
+            <li>The first time, choose <strong>Enrol</strong>, press Start and follow the scanner. Then choose <strong>Check</strong> and press Start.</li>
+            <li>The result shows on the booking. It stays held even after a match: the gateway does not check face approvals yet, so nothing is booked.</li>
+          </ol>
+        </div>
+      )}
 
       <div className="bk-picker" role="group" aria-label="Pick any destination">
         <label className="field"><span>Any destination</span>
@@ -346,7 +369,7 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
         <button type="button" onClick={() => run('SH107', 'agent', 'standard', 100)} disabled={busy} data-testid="run-lie" title="Muse sends amount 100. The fare that is judged is still the catalogue's.">Book {placeOf('SH107')} but claim $100 (try to lie)</button>
       </div>
 
-      <Banner b={b} onApprove={onApprove} busy={busy} />
+      <Banner b={b} onApprove={onApprove} busy={busy} faceNote={faceNote} />
       {b && <Trace hops={b.hops} />}
       <GatewayTrace exchanges={exchangesOf(b?.trace, live ? 'real' : 'mock')} source={live ? 'real' : 'mock'} />
 

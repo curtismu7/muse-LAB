@@ -2,7 +2,7 @@
 // In-process stubs only (see helpers/preapprove-stack.js): a stub PingOne, the tier switch's stub PingOne user, and a stub gateway. Invented ids (00000000-...), invented secrets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bookingToolResult, limitHeaderValue, passThroughResult, scrubAnswer, statementLimit, NOT_CONFIRMED, FACTS_TIMEOUT_MS } from '../src/connector.js';
+import { bookingToolResult, limitHeaderValue, passThroughResult, scrubAnswer, statementLimit, NOT_CONFIRMED, OPEN_FARE_NOTE, FACTS_TIMEOUT_MS } from '../src/connector.js';
 import { ACTOR, BRIDGE_SECRET, GW, STRANGER, TIER_ON, USER, USER2, audit, boot, hdr, json, newState, realStackGateway, stub, text } from './helpers/preapprove-stack.js';
 
 const WITH_BRIDGE = { MUSE_GATEWAY_INTERNAL_SECRET: BRIDGE_SECRET };
@@ -474,7 +474,7 @@ test('stated price vs the rule stack: over the limit is blocked with the numbers
     // "Book me a flight for $450".
     r = await stackBook(a, { amount: 450 });
     assert.equal(r.result.isError, false); assert.deepEqual(gwArgs(a), { flight_number: 'SH000', amount: 450 });
-    assert.equal(r.result.content[0].text, 'Booked a flight for $450 (price as you stated it). Booking reference: CONF-STUB-SH000.'); assert.match(r.result.content[1].text, /"fare":450/);
+    assert.equal(r.result.content[0].text, 'Booked a flight for $450 (price as you stated it). Booking reference: CONF-STUB-SH000.'); assert.match(r.result.content[1].text, /"fare":450/); assert.equal(r.result.content.at(-1).text, OPEN_FARE_NOTE);
     // Exactly the limit passes (strictly over is denied).
     r = await stackBook(a, { amount: 500 }); assert.equal(r.result.isError, false);
     r = await stackBook(a, { amount: 500.01 }); assert.equal(r.result.isError, true);
