@@ -28,6 +28,8 @@ const ROWS = [
   { n: 9, caller: 'agent', flight: 'SH107', member: 'standard' },
   { n: 10, caller: 'human', flight: 'SH107', member: 'none' },
 ];
+// The row the Real face-approval steps point at: the first agent row (held at the consent gate when it passes both rules).
+const HOWTO_ROW = ROWS.find((r) => r.caller === 'agent');
 // Real: what the demo user's airlineMemberTier must be for the row to behave as listed (the owner flips it in the PingOne tenant).
 const REAL_TIER = { premium: 'Premier Gold expected', standard: 'Premier Silver expected', none: 'no airlineMemberTier expected' };
 
@@ -340,9 +342,21 @@ export default function BookFlight({ session, api, busy, guarded, signInWith, bo
       {live && !userOk && <p className="small muted">Sam-direct rows need the user sign-in app (MUSE_USER_CLIENT_ID); it is not configured.</p>}
       <p className="small muted">
         {live
-          ? 'A booking that passes both rules still meets the consent gate: the gateway answers HTTP 428 and nothing is booked yet. Muse does not approve it.'
+          ? 'A booking that passes both rules still meets the consent gate: the gateway answers HTTP 428 and nothing is booked yet.'
           : 'As in Real, an agent\'s booking that passes both rules meets the consent gate (a simulated HTTP 428): nothing is booked until Sam approves it, on the phone (simulated CIBA) or with a face check (simulated PingOne Recognize). A booking Sam makes directly is not held.'}
       </p>
+
+      {live && (
+        <div className="bk-howto" data-testid="face-howto">
+          <h3>Try face approval (PingOne Recognize)</h3>
+          <ol className="small">
+            <li>Run row {HOWTO_ROW.n} ({placeOf(HOWTO_ROW.flight)}{fares[HOWTO_ROW.flight] !== undefined ? `, ${money(fares[HOWTO_ROW.flight])}` : ''}, AI agent). The first time, sign in when asked, then press Run again.</li>
+            <li>It passes both rules within the default {money(info?.rules?.agentLimit ?? 500)} agent limit, so the gateway holds it (HTTP 428). If Test controls shows a lower limit, it is blocked instead. On the result below, press <strong>Approve with your face (PingOne Recognize)</strong>.</li>
+            <li>The first time, choose <strong>Enrol</strong>, press Start and follow the scanner. Then choose <strong>Check</strong> and press Start.</li>
+            <li>The result shows on the booking. It stays held even after a match: the gateway does not check face approvals yet, so nothing is booked.</li>
+          </ol>
+        </div>
+      )}
 
       <div className="bk-picker" role="group" aria-label="Pick any destination">
         <label className="field"><span>Any destination</span>
