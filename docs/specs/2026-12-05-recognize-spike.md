@@ -75,10 +75,11 @@ Everything below uses the real tenant and Recognize service. Agents do not run i
 
 **0. Put the page on the lab-proxy origin** (no rebuild, no restart of `muse-local`; reversible):
 ```
-docker exec muse-local mkdir -p /app/web/dist/spike
-docker cp web/public/spike/recognize.html muse-local:/app/web/dist/spike/recognize.html
+docker exec -u 0 muse-local mkdir -p /app/web/dist/spike
+docker cp "$(git rev-parse --show-toplevel)/web/public/spike/recognize.html" muse-local:/app/web/dist/spike/recognize.html
+docker exec -u 0 muse-local chmod -R a+rX /app/web/dist/spike
 ```
-(run from this worktree). Open `https://<lab-proxy host>/muse/` once (sets the lab cookie), then `https://<lab-proxy host>/spike/recognize.html`. Afterwards: `docker exec muse-local rm -r /app/web/dist/spike`.
+(run inside this worktree; the container runs as `node`, which cannot write `web/dist`, hence `-u 0`). Open `https://<lab-proxy host>/muse/` once (sets the lab cookie), then `https://<lab-proxy host>/spike/recognize.html`. Afterwards: `docker exec -u 0 muse-local rm -r /app/web/dist/spike`.
 
 **1. S1, S7.** In Chrome with DevTools, Network open: fill customer name and authentication service URL (Recognize dashboard, Access Control tab), your PingOne user id, choose `kl-enroll`, Start, enrol. Then `kl-auth`, Start, authenticate. Repeat both with `?strict`. Record: camera prompt, success or error code, every host in Network, whether a Datadog request is sent on success, whether `?strict` still succeeds. Copy each Results block (no JWT in it; the id is masked) into this file.
 
