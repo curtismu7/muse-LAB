@@ -52,3 +52,17 @@ export function checkApproval(signed, expected, { now = Date.now(), used = new S
   if (used.has(signed.nonce)) return { ok: false, field: 'nonce', reason: 'the approval was already used' };
   return { ok: true, field: null, reason: 'bound to this call, this user and this agent; fresh; not used before' };
 }
+
+// ---- Real: the face check page (web/public/face-check.html) --------------------------------------------------------------
+// Off unless MUSE_RECOGNIZE=1 with a customer name and an https/wss service URL (both from the Recognize dashboard's Access
+// Control tab; neither is a secret: the browser SDK needs them). Muse holds no Recognize API key. Bad values = off.
+export const RECOGNIZE_CUSTOMER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+export function recognizeWebConfig(env = {}) {
+  if (env.MUSE_RECOGNIZE !== '1') return null;
+  const customer = String(env.MUSE_RECOGNIZE_CUSTOMER ?? '').trim();
+  if (!RECOGNIZE_CUSTOMER_RE.test(customer)) return null;
+  let u;
+  try { u = new URL(String(env.MUSE_RECOGNIZE_SERVICE_URL ?? '').trim()); } catch { return null; }
+  if (!['https:', 'wss:'].includes(u.protocol) || u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== '/')) return null;
+  return { customer, serviceUrl: `${u.protocol}//${u.host}` };
+}

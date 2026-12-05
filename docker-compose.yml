@@ -17,3 +17,7 @@ services:
       MUSE_TIER_REGION: ${MUSE_TIER_REGION:-}
       # Connector consent bridge for book_flight (owner-approved exception 2026-11-09). Name only; the value comes from your shell or the .env beside this file. Empty = off.
       MUSE_GATEWAY_INTERNAL_SECRET: ${MUSE_GATEWAY_INTERNAL_SECRET:-}
+      # PingOne Recognize face check page (Real only, off unless MUSE_RECOGNIZE=1). Not secrets; values from your shell or the .env beside this file.
+      MUSE_RECOGNIZE: ${MUSE_RECOGNIZE:-}
+      MUSE_RECOGNIZE_CUSTOMER: ${MUSE_RECOGNIZE_CUSTOMER:-}
+      MUSE_RECOGNIZE_SERVICE_URL: ${MUSE_RECOGNIZE_SERVICE_URL:-}

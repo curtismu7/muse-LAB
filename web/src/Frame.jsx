@@ -61,6 +61,7 @@ export default function Frame({ brand = 'Personal Agent', mode, current = null, 
           <a href="/how-agent-connect-works.html">How it works</a>
           <a href="/how-agent-connect-works.html#connect">How customers connect</a>
           <a href="/clients.html">Claude, ChatGPT, Codex</a>
+          <a href="/face-check.html">Face check</a>
           <a href="/diagram" aria-current={current === 'diagram' ? 'page' : undefined}>Diagram</a>
         </nav>
         <TopMenu

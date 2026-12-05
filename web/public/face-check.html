@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The Recognize scanner may reach only its CDN and Recognize. Its own log call to Datadog (https) is refused here. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://d3hz8ozgrmhn4r.cloudfront.net; connect-src 'self' https://d3hz8ozgrmhn4r.cloudfront.net https://*.keyless.technology wss://*.keyless.technology; worker-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Face check: PingOne Recognize</title>
+<script>try{var t=localStorage.getItem('muse.theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);var f=Number(localStorage.getItem('muse.fs'));if([0.85,1.15,1.3,1.5].indexOf(f)>-1)document.documentElement.style.setProperty('--fs',String(f))}catch(e){}</script>
+<script type="importmap">
+{ "integrity": {
+  "https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/index.js": "sha512-ihsvn61JAQ2AVabXznTooDHwqxeOvqUbxfREHiK5RUKEF6qRZIfxrJD51KCHbAyn11OlbHTvXm7lCYGtmC3WjQ==",
+  "https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/wasm.js": "sha512-nYXLEQgtq61IYcQqeVr7gd3LyHUU/yLzkWbIuoYVKbYtL++59AU0XFwSTnv3BBUAzeQA3yLVuvk2sRMuJ6A85g==",
+  "https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/pthreads/wasm.js": "sha512-WS1UVO/Lv1acBaJvCfQE2Wo01igQYy8F707jhDhAsj93FolTWwFr610PtRvFOGVJupwir5eCQK7++lIoKINo9A=="
+} }
+</script>
+<link rel="stylesheet" href="standalone-ui.css">
+<link rel="stylesheet" href="static-shell.css">
+<style>
+/* Layout for this page only. Colours, buttons, notices, cards and the key-value list come from standalone-ui.css. */
+body { font-size: calc(18px * var(--fs, 1)); line-height: 1.6; }
+main { max-width: 1100px; margin: 0 auto; padding-block: 8px 48px; display: grid; gap: 24px; }
+h1 { font-size: calc(33px * var(--fs, 1)); line-height: 1.2; margin: 0; text-wrap: balance; }
+h2 { font-size: calc(23px * var(--fs, 1)); margin: 0; text-wrap: balance; }
+p, li { margin: 0; }
+ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.lede { font-size: calc(21px * var(--fs, 1)); color: var(--muted); }
+.fc-layout { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 860px) { .fc-layout { grid-template-columns: minmax(0, 1fr); } }
+.fc-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.fc-stage { min-height: 120px; display: grid; justify-items: center; }
+.fc-stage:empty::before { content: "The scanner appears here."; color: var(--muted); align-self: center; font-size: calc(16px * var(--fs, 1)); }
+.fc-who { font-size: calc(16px * var(--fs, 1)); color: var(--muted); }
+details { font-size: calc(15px * var(--fs, 1)); }
+details pre { margin: 8px 0 0; padding: 10px; background: var(--surface-2); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 320px; overflow: auto; }
+.kv code, .fc-who code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header class="shell-bar">
+  <span class="shell-brand"><span class="shell-logo" aria-hidden="true">M</span> Personal Agent</span>
+  <nav class="shell-nav" aria-label="Site"><a href="/">Personal Agent</a><a href="/how-agent-connect-works.html">How it works</a><a href="/clients.html">Clients</a><a href="/cimd.html">CIMD</a><a href="/face-check.html" aria-current="page">Face check</a></nav>
+  <span class="shell-right"><span class="ts" role="group" aria-label="Text size"><button type="button" id="ts-dn" aria-label="Smaller text">A&minus;</button><span id="ts-now" aria-live="polite">100%</span><button type="button" id="ts-up" aria-label="Larger text">A+</button></span> <button type="button" id="theme-btn">Theme</button></span>
+</header>
+<main>
+  <p class="banner" role="note"><strong>Real only.</strong> In Real mode this page uses your camera and the real PingOne Recognize service. In Mock mode, the default, it loads nothing and uses no camera; the booking flow simulates its face approvals instead.</p>
+  <div>
+    <h1>Face check with PingOne Recognize</h1>
+    <p class="lede">Enrol Sam's face once, then check it. Recognize signs each successful check as a JWT. In the booking flow, the gateway checks that JWT before a held booking goes through.</p>
+  </div>
+
+  <div id="fc-state" aria-live="polite"></div>
+
+  <div class="fc-layout">
+    <section class="card" aria-labelledby="fc-run-h">
+      <div class="card__head"><h2 id="fc-run-h">Run a face check</h2><span class="chip" data-tone="info" id="fc-mode-chip">Real</span></div>
+      <p class="fc-who" id="fc-who"></p>
+      <div class="fc-controls">
+        <div class="seg" role="group" aria-label="What to do">
+          <button type="button" id="fc-enrol" aria-pressed="false">Enrol</button>
+          <button type="button" id="fc-check" aria-pressed="true">Check</button>
+        </div>
+        <button type="button" class="primary" id="fc-start" aria-disabled="true" aria-describedby="fc-start-why">Start face check</button>
+        <button type="button" class="quiet" id="fc-reset">Reset</button>
+      </div>
+      <p class="fc-who" id="fc-start-why"></p>
+      <div class="fc-stage" id="fc-stage"></div>
+    </section>
+
+    <section class="card" aria-labelledby="fc-res-h">
+      <div class="card__head"><h2 id="fc-res-h">What Recognize returned</h2></div>
+      <div id="fc-result" aria-live="polite"><p class="fc-who">Nothing yet. Start a face check.</p></div>
+      <details id="fc-diag"><summary>Diagnostics (for Ping support; no token, no picture, the user id masked)</summary><pre id="fc-diag-out">Not run yet.</pre></details>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="fc-leaves-h">
+    <h2 id="fc-leaves-h">What leaves this computer</h2>
+    <ul>
+      <li>The camera picture goes from this browser straight to PingOne Recognize. Personal Agent's server never sees it, and it keeps no picture.</li>
+      <li>Recognize gets Sam's PingOne user id as the username, so the face is tied to that PingOne user.</li>
+      <li>The scanner also tries to send its own log (with the username) to a Datadog service. This page's content security policy refuses that call.</li>
+      <li>The signed JWT comes back to this page. It is decoded here for display only; this page does not check its signature and does not send it anywhere.</li>
+    </ul>
+  </section>
+</main>
+
+<script type="module">
+import { explainRecognizeError, describeRecognizeJwt } from './face-check-errors.js';
+const SDK = 'https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/index.js';
+const SDK_SRI = 'sha512-ihsvn61JAQ2AVabXznTooDHwqxeOvqUbxfREHiK5RUKEF6qRZIfxrJD51KCHbAyn11OlbHTvXm7lCYGtmC3WjQ==';
+const $ = (id) => document.getElementById(id);
+const ICON = {
+  error: '<svg class="notice__icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M12 3 2 21h20L12 3zm0 7v5m0 3v.5"/></svg>',
+  warn: '<svg class="notice__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path stroke="currentColor" stroke-width="2" d="M12 7v6m0 3v.5"/></svg>',
+  info: '<svg class="notice__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path stroke="currentColor" stroke-width="2" d="M12 11v6m0-10v.5"/></svg>',
+  ok: '<svg class="notice__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" d="m8 12 3 3 5-6"/></svg>',
+};
+// A notice in the shared vocabulary (standard 3.3): role=alert only for an error.
+function notice(tone, title, body, action) {
+  const el = document.createElement('div');
+  el.className = 'notice'; el.dataset.tone = tone;
+  if (tone === 'error') el.setAttribute('role', 'alert'); else el.setAttribute('role', 'status');
+  el.innerHTML = ICON[tone] ?? ICON.info;
+  const t = document.createElement('div'); t.className = 'notice__title'; t.textContent = title;
+  const b = document.createElement('div'); b.className = 'notice__body'; b.textContent = body;
+  el.append(t, b);
+  if (action) { const a = document.createElement('button'); a.type = 'button'; a.className = 'notice__act'; a.textContent = action.label; a.addEventListener('click', action.run); el.append(a); }
+  return el;
+}
+
+// Diagnostics: what the Recognize service says over its WebSocket or fetch, scrubbed (no JWT, no long data, no query).
+const wire = [];
+const scrub = (t) => String(t).replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[jwt]').replace(/[A-Za-z0-9+/=_-]{120,}/g, '[long data]').slice(0, 400);
+const note = (x) => { if (wire.length < 80) wire.push({ t: Math.round(performance.now()), ...x }); };
+(() => {
+  const Native = window.WebSocket;
+  window.WebSocket = function (url, protocols) {
+    const ws = protocols === undefined ? new Native(url) : new Native(url, protocols);
+    note({ ws: 'open-requested', host: String(url).replace(/^(wss?:\/\/[^/]+)(\/[^?]*)?.*$/, '$1$2') });
+    ws.addEventListener('open', () => note({ ws: 'open' }));
+    ws.addEventListener('message', (e) => note(typeof e.data === 'string' ? { ws: 'recv', text: scrub(e.data) } : { ws: 'recv-binary', bytes: e.data.byteLength ?? e.data.size }));
+    ws.addEventListener('close', (e) => note({ ws: 'close', code: e.code, reason: scrub(e.reason), clean: e.wasClean }));
+    ws.addEventListener('error', () => note({ ws: 'error' }));
+    const send = ws.send.bind(ws);
+    ws.send = (d) => { note(typeof d === 'string' ? { ws: 'sent', text: scrub(d) } : { ws: 'sent-binary', bytes: d.byteLength ?? d.size }); return send(d); };
+    return ws;
+  };
+  window.WebSocket.prototype = Native.prototype;
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!/keyless\.technology/.test(url)) return nativeFetch(input, init);
+    const where = url.replace(/^(https?:\/\/[^/]+)(\/[^?]*)?.*$/, '$1$2');
+    try {
+      const res = await nativeFetch(input, init);
+      const x = { fetch: `${init?.method ?? 'GET'} ${where}`, status: res.status };
+      if (!res.ok) { try { x.body = scrub(await res.clone().text()); } catch { /* unreadable */ } }
+      note(x); return res;
+    } catch (err) { note({ fetch: `${init?.method ?? 'GET'} ${where}`, failed: String(err.message) }); throw err; }
+  };
+  document.addEventListener('securitypolicyviolation', (e) => note({ csp: e.effectiveDirective, blocked: String(e.blockedURI).split('?')[0] }));
+})();
+
+let cfg = null; let action = 'auth'; let events = [];
+const masked = (s) => (typeof s === 'string' && s.length > 8 ? `${s.slice(0, 4)}…${s.slice(-4)}` : '(hidden)');
+function showDiag(extra = {}) {
+  $('fc-diag-out').textContent = JSON.stringify({ when: new Date().toISOString(), page: location.pathname, component: action === 'enroll' ? 'kl-enroll' : 'kl-auth', customer: cfg?.customer ?? null, service: cfg?.serviceUrl ?? null, user: masked(cfg?.username), browser: navigator.userAgent, secureContext: isSecureContext, events, wire: wire.filter((w) => !/binary/.test(w.ws ?? '')).slice(-30), binaryFrames: wire.filter((w) => /binary/.test(w.ws ?? '')).length, ...extra }, null, 2);
+}
+function setAction(a) {
+  action = a;
+  $('fc-enrol').setAttribute('aria-pressed', String(a === 'enroll'));
+  $('fc-check').setAttribute('aria-pressed', String(a === 'auth'));
+}
+function ready(on, why) {
+  $('fc-start').setAttribute('aria-disabled', String(!on));
+  $('fc-start-why').textContent = on ? '' : why;
+}
+
+async function load() {
+  const state = $('fc-state'); state.replaceChildren();
+  try {
+    const r = await fetch('/api/recognize/config', { headers: { accept: 'application/json' } });
+    cfg = await r.json();
+  } catch { cfg = null; }
+  if (!cfg) { state.append(notice('error', 'Could not reach Personal Agent', 'Check the lab is running, then reload this page.')); ready(false, 'Personal Agent is not reachable.'); return; }
+  if (!cfg.enabled && cfg.reason === 'mock') {
+    $('fc-mode-chip').textContent = 'Mock'; $('fc-mode-chip').dataset.tone = 'neutral';
+    state.append(notice('info', 'The face check runs in Real only', 'Mock never loads the scanner or uses the camera. Its face approvals are simulated in the booking flow. Switch to Real on the Personal Agent page to use this page.'));
+    ready(false, 'Real only: switch to Real on the Personal Agent page.'); $('fc-who').textContent = ''; return;
+  }
+  if (!cfg.enabled) {
+    state.append(notice('warn', 'PingOne Recognize is not set up here', 'Set MUSE_RECOGNIZE=1, MUSE_RECOGNIZE_CUSTOMER and MUSE_RECOGNIZE_SERVICE_URL (from the Recognize dashboard, Access Control tab) in Personal Agent\'s .env, restart it, then reload this page.'));
+    ready(false, 'Recognize is not set up.'); return;
+  }
+  if (!cfg.username) {
+    state.append(notice('warn', 'Sign in first', 'The face is tied to the signed-in PingOne user. Sign in as Sam on the Personal Agent page, then come back and reload this page.', { label: 'Open Personal Agent', run: () => { location.href = '/'; } }));
+    ready(false, 'Sign in on the Personal Agent page first.'); return;
+  }
+  $('fc-who').innerHTML = '';
+  $('fc-who').append('Signed-in PingOne user ', Object.assign(document.createElement('code'), { textContent: masked(cfg.username) }), ` · Recognize customer `, Object.assign(document.createElement('code'), { textContent: cfg.customer }));
+  ready(true, '');
+}
+
+let sdk = null;
+function loadSdk() {
+  sdk ??= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.type = 'module'; s.crossOrigin = 'anonymous'; s.integrity = SDK_SRI; s.src = SDK;
+    s.onload = () => resolve(); s.onerror = () => { sdk = null; reject(new Error('sdk')); };
+    document.head.append(s);
+  });
+  return sdk;
+}
+
+async function start() {
+  if ($('fc-start').getAttribute('aria-disabled') === 'true') return;
+  events = []; wire.length = 0;
+  const result = $('fc-result'); result.replaceChildren();
+  $('fc-stage').replaceChildren();
+  try { await loadSdk(); } catch {
+    result.append(notice('error', 'The scanner did not load', 'The browser could not download PingOne Recognize\'s scanner, or it failed its integrity check. Check the network, then Try again.', { label: 'Try again', run: start }));
+    showDiag(); return;
+  }
+  const tag = action === 'enroll' ? 'kl-enroll' : 'kl-auth';
+  const el = document.createElement(tag);
+  const set = { customer: cfg.customer, username: cfg.username, 'ws-url': cfg.serviceUrl, 'service-url': cfg.serviceUrl, lang: 'en', size: '375', theme: document.documentElement.getAttribute('data-theme') === 'dark' || (!document.documentElement.hasAttribute('data-theme') && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light' };
+  if (action === 'auth') {
+    const n = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, '0')).join('');
+    set['transaction-data'] = JSON.stringify({ v: 1, purpose: 'face_check_test', nonce: n });
+  }
+  for (const [k, v] of Object.entries(set)) el.setAttribute(k, v);
+  el.setAttribute('enable-camera-instructions', '');
+  el.addEventListener('success', (e) => {
+    events.push({ at: 'success' });
+    const jwt = e.detail?.jwt;
+    const d = describeRecognizeJwt(jwt);
+    result.replaceChildren(notice('ok', action === 'enroll' ? 'Face enrolled' : 'Face recognised', action === 'enroll' ? 'Recognize now has a face on record for this PingOne user. Choose Check to test it.' : 'Recognize matched the face and signed the result. In the booking flow this JWT is what the gateway checks.'));
+    if (d.ok) {
+      const dl = document.createElement('dl'); dl.className = 'kv';
+      const row = (k, v) => { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); const c = document.createElement('code'); c.textContent = typeof v === 'string' ? v : JSON.stringify(v); dd.append(c); dl.append(dt, dd); };
+      row('Signing algorithm', `${d.alg ?? '?'} (key ${d.kid ?? '?'})`);
+      row('Claims', d.claimNames.join(', '));
+      for (const [k, v] of Object.entries(d.claims)) row(k, v);
+      row('Single-use id (jti)', d.hasJti ? 'present' : 'none');
+      if (d.expiresInSeconds != null) row('Expires in', `${d.expiresInSeconds} s`);
+      row('JWT length', `${d.length} characters (the token itself is not shown)`);
+      result.append(dl);
+    }
+    showDiag({ jwt: d.ok ? { alg: d.alg, kid: d.kid, claimNames: d.claimNames, hasJti: d.hasJti } : d });
+  });
+  el.addEventListener('error', (e) => {
+    const code = e.message ?? e.detail?.message ?? e.detail?.code ?? '';
+    events.push({ at: 'error', code: String(code).slice(0, 80) });
+    const x = explainRecognizeError(code);
+    result.replaceChildren(notice('error', x.title, `${x.body} (Recognize code: ${x.code})`, { label: 'Try again', run: start }));
+    setTimeout(() => showDiag(), 600); showDiag();
+  });
+  $('fc-stage').append(el);
+  events.push({ at: 'started', tag });
+  showDiag();
+}
+
+$('fc-enrol').addEventListener('click', () => setAction('enroll'));
+$('fc-check').addEventListener('click', () => setAction('auth'));
+$('fc-start').addEventListener('click', start);
+$('fc-reset').addEventListener('click', () => { $('fc-stage').replaceChildren(); $('fc-result').replaceChildren(Object.assign(document.createElement('p'), { className: 'fc-who', textContent: 'Nothing yet. Start a face check.' })); events = []; wire.length = 0; showDiag(); });
+load();
+</script>
+
+<script>
+(function(){var K='muse.theme',O=['system','light','dark'],L={system:'System',light:'Light',dark:'Dark'},b=document.getElementById('theme-btn');
+function cur(){try{var t=localStorage.getItem(K);return t==='light'||t==='dark'?t:'system'}catch(e){return 'system'}}
+function show(t){b.textContent='Theme: '+L[t];b.setAttribute('aria-label','Theme: '+L[t]+'. Click to change.')}
+show(cur());b.addEventListener('click',function(){var n=O[(O.indexOf(cur())+1)%3];if(n==='system')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',n);try{if(n==='system')localStorage.removeItem(K);else localStorage.setItem(K,n)}catch(e){}show(n)})})();
+</script>
+<script>
+(function(){var S=[0.85,1,1.15,1.3,1.5],K='muse.fs',dn=document.getElementById('ts-dn'),up=document.getElementById('ts-up'),now=document.getElementById('ts-now');
+function cur(){try{var v=Number(localStorage.getItem(K));return S.indexOf(v)>-1?v:1}catch(e){return 1}}
+function show(v){now.textContent=Math.round(v*100)+'%';dn.disabled=v===S[0];up.disabled=v===S[S.length-1]}
+function set(v){document.documentElement.style.setProperty('--fs',String(v));try{if(v===1)localStorage.removeItem(K);else localStorage.setItem(K,String(v))}catch(e){}show(v)}
+show(cur());dn.addEventListener('click',function(){set(S[Math.max(0,S.indexOf(cur())-1)])});up.addEventListener('click',function(){set(S[Math.min(S.length-1,S.indexOf(cur())+1)])})})();
+</script>
+</body>
+</html>
