@@ -55,12 +55,29 @@ test('describeRecognizeJwt: header and claims for display, the user id masked, t
 
 test('the page pins the SDK version with integrity, refuses the Datadog log by CSP, and loads nothing in Mock', () => {
   const html = readFileSync(new URL('../../web/public/face-check.html', import.meta.url), 'utf8');
-  assert.match(html, /sdk-web-components\/3\.2\.0\/index\.js/);
-  assert.equal((html.match(/sha512-ihsvn61JAQ2AVabXznTooDHwqxeOvqUbxfREHiK5RUKEF6qRZIfxrJD51KCHbAyn11OlbHTvXm7lCYGtmC3WjQ==/g) ?? []).length, 2, 'import map and script integrity');
+  const js = readFileSync(new URL('../../web/public/face-check-page.js', import.meta.url), 'utf8');
+  const SRI = 'sha512-ihsvn61JAQ2AVabXznTooDHwqxeOvqUbxfREHiK5RUKEF6qRZIfxrJD51KCHbAyn11OlbHTvXm7lCYGtmC3WjQ==';
+  assert.ok(html.includes(`"https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/index.js": "${SRI}"`), 'import map integrity');
+  assert.ok(js.includes("sdk-web-components/3.2.0/index.js'") && js.includes(`'${SRI}'`) && js.includes('s.integrity = SDK_SRI'), 'script integrity');
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
-  const connect = csp.split(';').map((s) => s.trim()).find((s) => s.startsWith('connect-src'));
+  const connect = csp.split(';').map((x) => x.trim()).find((x) => x.startsWith('connect-src'));
   assert.ok(!/datadog|https:(\s|$)|\*(\s|$)/.test(connect), `connect-src allows no Datadog and no blanket https: ${connect}`);
-  // The SDK is only added inside start(), which load() never calls, and start() returns at once while the button is disabled.
-  assert.match(html, /async function start\(\) \{\n  if \(\$\('fc-start'\)\.getAttribute\('aria-disabled'\) === 'true'\) return;/);
+  // The SDK is only loaded inside start(), which returns at once while a scan runs or the button is disabled.
+  assert.match(js, /async function start\(\) \{\n    if \(busy \|\| \$\('fc-start'\)\.getAttribute\('aria-disabled'\) === 'true'\) return;/);
   assert.ok(!/<script[^>]+cloudfront/.test(html), 'no SDK script tag in the markup');
+});
+
+test('Review 7: a reason after the code (any characters) keeps the mapping and shows only the code', () => {
+  for (const [code, title] of [['SERVER_INVALID_REQUEST: bad customer, (x)', 'Recognize refused the request'], ['SERVER_RECOGNITION_FAILED: Face absent, retry', 'Face not recognised'], ['MEDIA_STREAM_NOT_ALLOWED (denied)', 'The camera is blocked']]) {
+    const x = explainRecognizeError(code);
+    assert.equal(x.title, title, code);
+    assert.ok(/^[A-Z_]+$/.test(x.code), x.code);
+  }
+});
+
+test('Review 8: a payload or header that is valid JSON but not an object is unreadable, not a crash', () => {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  for (const [h, p] of [[{ alg: 'ES256' }, null], [{ alg: 'ES256' }, 42], [{ alg: 'ES256' }, ['a']], [null, { sub: 'x' }], ['str', { sub: 'x' }]]) {
+    assert.deepEqual(describeRecognizeJwt(`${enc(h)}.${enc(p)}.sig`), { ok: false, reason: 'unreadable' }, JSON.stringify([h, p]));
+  }
 });

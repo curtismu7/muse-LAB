@@ -54,7 +54,7 @@ export function checkApproval(signed, expected, { now = Date.now(), used = new S
 }
 
 // ---- Real: the face check page (web/public/face-check.html) --------------------------------------------------------------
-// Off unless MUSE_RECOGNIZE=1 with a customer name and an https/wss service URL (both from the Recognize dashboard's Access
+// Off unless MUSE_RECOGNIZE=1 with a customer name and an https/wss service URL on *.keyless.technology (both from the Recognize dashboard's Access
 // Control tab; neither is a secret: the browser SDK needs them). Muse holds no Recognize API key. Bad values = off.
 export const RECOGNIZE_CUSTOMER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export function recognizeWebConfig(env = {}) {
@@ -64,5 +64,7 @@ export function recognizeWebConfig(env = {}) {
   let u;
   try { u = new URL(String(env.MUSE_RECOGNIZE_SERVICE_URL ?? '').trim()); } catch { return null; }
   if (!['https:', 'wss:'].includes(u.protocol) || u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== '/')) return null;
+  // The face check page's CSP lets the SDK reach *.keyless.technology only; any other host would be refused there.
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.keyless\.technology$/.test(u.hostname)) return null;
   return { customer, serviceUrl: `${u.protocol}//${u.host}` };
 }

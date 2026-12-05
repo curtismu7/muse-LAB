@@ -11,7 +11,7 @@ const P1 = 'https://auth.pingone.com/env1/as';
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 const jwt = (c) => `h.${Buffer.from(JSON.stringify(c)).toString('base64url')}.s`;
 const AGENT_TOKEN = jwt({ iss: 'https://auth.pingone.com/env1', aud: 'client1', sub: 'p1-user-sam', exp: 9999999999 });
-const RECOGNIZE = { MUSE_RECOGNIZE: '1', MUSE_RECOGNIZE_CUSTOMER: 'Example-Co', MUSE_RECOGNIZE_SERVICE_URL: 'https://authentication-service.example.test' };
+const RECOGNIZE = { MUSE_RECOGNIZE: '1', MUSE_RECOGNIZE_CUSTOMER: 'Example-Co', MUSE_RECOGNIZE_SERVICE_URL: 'https://authentication-service.eu.keyless.technology' };
 
 async function boot(env = {}, opts) {
   const server = createApp(env, opts).listen(0, '127.0.0.1');
@@ -51,13 +51,16 @@ async function liveBoot(extraEnv) {
 }
 
 test('recognizeWebConfig: off unless MUSE_RECOGNIZE=1 with a plain customer name and an https/wss origin', () => {
-  assert.deepEqual(recognizeWebConfig(RECOGNIZE), { customer: 'Example-Co', serviceUrl: 'https://authentication-service.example.test' });
-  assert.deepEqual(recognizeWebConfig({ ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'wss://a.example.test/' }), { customer: 'Example-Co', serviceUrl: 'wss://a.example.test' });
+  assert.deepEqual(recognizeWebConfig(RECOGNIZE), { customer: 'Example-Co', serviceUrl: 'https://authentication-service.eu.keyless.technology' });
+  assert.deepEqual(recognizeWebConfig({ ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'wss://a.keyless.technology/' }), { customer: 'Example-Co', serviceUrl: 'wss://a.keyless.technology' });
   for (const bad of [
     {}, { ...RECOGNIZE, MUSE_RECOGNIZE: 'true' }, { ...RECOGNIZE, MUSE_RECOGNIZE_CUSTOMER: '' }, { ...RECOGNIZE, MUSE_RECOGNIZE_CUSTOMER: 'a b' },
-    { ...RECOGNIZE, MUSE_RECOGNIZE_CUSTOMER: '<x>' }, { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'http://a.example.test' },
-    { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://u:p@a.example.test' }, { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://a.example.test/x' },
-    { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://a.example.test/?k=v' }, { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'not a url' },
+    { ...RECOGNIZE, MUSE_RECOGNIZE_CUSTOMER: '<x>' }, { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'http://a.keyless.technology' },
+    { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://u:p@a.keyless.technology' }, { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://a.keyless.technology/x' },
+    { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://a.keyless.technology/?k=v' }, { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'not a url' },
+    // Review 6: only a Recognize host, which is all the page CSP lets the SDK reach.
+    { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://authentication-service.example.test' }, { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://keyless.technology.evil.example' },
+    { ...RECOGNIZE, MUSE_RECOGNIZE_SERVICE_URL: 'https://evilkeyless.technology' },
   ]) assert.equal(recognizeWebConfig(bad), null, JSON.stringify(bad));
 });
 
@@ -81,11 +84,24 @@ test('Real without Recognize settings: not configured', async () => {
 test('Real with settings: the customer, the service origin and the signed-in user id from the session; nothing else', async () => {
   const t = await liveBoot(RECOGNIZE);
   try {
-    assert.deepEqual((await t.v.get('/api/recognize/config')).json, { enabled: true, customer: 'Example-Co', serviceUrl: 'https://authentication-service.example.test', username: null }, 'not signed in: no username');
+    assert.deepEqual((await t.v.get('/api/recognize/config')).json, { enabled: true, customer: 'Example-Co', serviceUrl: 'https://authentication-service.eu.keyless.technology', username: null }, 'not signed in: no username');
     assert.equal((await t.signIn()).status, 200);
     const r = await t.v.get('/api/recognize/config?username=someone-else');
-    assert.deepEqual(r.json, { enabled: true, customer: 'Example-Co', serviceUrl: 'https://authentication-service.example.test', username: 'p1-user-sam' }, 'the id comes from the session, never the request');
+    assert.deepEqual(r.json, { enabled: true, customer: 'Example-Co', serviceUrl: 'https://authentication-service.eu.keyless.technology', username: 'p1-user-sam' }, 'the id comes from the session, never the request');
     assert.ok(!JSON.stringify(r.json).includes(AGENT_TOKEN), 'no token');
-    assert.ok(!t.seen.some((u) => /keyless|recognize|example\.test/.test(u)), 'the server never calls Recognize');
+    assert.ok(!t.seen.some((u) => /keyless|recognize/.test(u)), 'the server never calls Recognize');
+  } finally { await t.app.close(); }
+});
+
+test('Review 1: the lab switched to Mock, then Reset: the page stays off (realNow, not the workspace mode alone)', async () => {
+  const t = await liveBoot(RECOGNIZE);
+  try {
+    assert.equal((await t.signIn()).status, 200);
+    assert.equal((await t.v.get('/api/recognize/config')).json.enabled, true);
+    assert.equal((await t.v.post('/api/mode', { source: 'mock' })).status, 200);
+    await t.v.post('/api/reset');
+    assert.deepEqual((await t.v.get('/api/recognize/config')).json, { enabled: false, reason: 'mock' });
+    await t.v.post('/api/gateway-mode', { mode: 'live' });
+    assert.deepEqual((await t.v.get('/api/recognize/config')).json, { enabled: false, reason: 'mock' }, 'the workspace alone cannot turn it on while the lab is in Mock');
   } finally { await t.app.close(); }
 });

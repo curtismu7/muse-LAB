@@ -209,13 +209,13 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
     res.set('Cache-Control', 'no-store').json({ ...s, selfTest: (await guard.selfTest()).ok });
   });
 
-  // The face check page's settings (Real only, MUSE_RECOGNIZE=1). The username is the signed-in user's PingOne id from the
+  // The face check page's settings (Real only: realNow, the lab switch and this workspace; MUSE_RECOGNIZE=1). The username is the signed-in user's PingOne id from the
   // server's own session (Sam's direct sign-in, else the agent token's subject), never from the request. Fixed fields only.
   const recognizeWeb = recognizeWebConfig(env);
   app.get('/api/recognize/config', (req, res) => {
     const ws = req.ws;
     res.set('Cache-Control', 'no-store');
-    if (ws.gatewayMode !== 'live') return res.json({ enabled: false, reason: 'mock' });
+    if (!realNow(req)) return res.json({ enabled: false, reason: 'mock' });
     if (!recognizeWeb) return res.json({ enabled: false, reason: 'not_configured' });
     const sub = [ws.userLogin?.claims?.sub, ws.liveClaims?.sub].find((x) => typeof x === 'string' && x.length > 0 && x.length <= 128) ?? null;
     res.json({ enabled: true, customer: recognizeWeb.customer, serviceUrl: recognizeWeb.serviceUrl, username: sub });

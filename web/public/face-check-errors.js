@@ -22,8 +22,9 @@ const TABLE = [
 
 // code: the SDK's error code (event.message), possibly with a reason after it. Unknown or empty codes get a general answer.
 export function explainRecognizeError(code) {
-  const c = typeof code === 'string' ? code.trim().slice(0, 80) : '';
-  const shown = /^[A-Za-z0-9_.: -]+$/.test(c) ? c : '';
+  // Match and show the leading code word only; a reason after it ("CODE: words, (x)") never hides or changes the code.
+  const c = typeof code === 'string' ? code.trim() : '';
+  const shown = (c.match(/^[A-Z][A-Z0-9_]{1,63}/) ?? [''])[0];
   for (const [re, title, body] of TABLE) if (re.test(shown)) return { code: shown, title, body };
   return { code: shown || 'unknown', title: 'The face check did not finish', body: `Recognize reported ${shown || 'an error with no code'}. Try again. ${SUPPORT}` };
 }
@@ -36,6 +37,8 @@ export function describeRecognizeJwt(token, nowSeconds = Math.floor(Date.now() /
   const dec = (s) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (ch) => ch.charCodeAt(0))));
   let header, payload;
   try { header = dec(parts[0]); payload = dec(parts[1]); } catch { return { ok: false, reason: 'unreadable' }; }
+  const plain = (o) => o !== null && typeof o === 'object' && !Array.isArray(o);
+  if (!plain(header) || !plain(payload)) return { ok: false, reason: 'unreadable' };
   const mask = (v) => (typeof v === 'string' && v.length > 8 ? `${v.slice(0, 4)}…${v.slice(-4)}` : '(hidden)');
   const claims = {};
   for (const [k, v] of Object.entries(payload)) claims[k] = ['sub', 'username', 'userId', 'p1UserId'].includes(k) ? mask(v) : v;
