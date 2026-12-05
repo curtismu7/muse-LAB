@@ -92,6 +92,6 @@ test('A4: the booking approval frame (face-approve.html) has the same pins: SDK 
   const map = (h) => h.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1];
   assert.equal(map(html), map(test), 'the same integrity map');
   assert.ok(!/<script[^>]+cloudfront/.test(html), 'no SDK script tag in the markup');
-  assert.match(html, /createFaceCheck\(\{ doc: document, win: window, approval: true, onResult: post \}\)/);
+  assert.match(html, /createFaceCheck\(\{ doc: document, win: window, approval: \/\^\[0-9a-f-\]\{36\}\$\/\.test\(hold\) \? hold : 'none', onResult: post \}\)/, 'only a UUID from the address is passed on');
   assert.match(html, /postMessage\(\{ type: 'muse-face-approval', \.\.\.r \}, window\.location\.origin\)/, 'never to "*"');
 });

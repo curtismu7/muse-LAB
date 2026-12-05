@@ -54,7 +54,9 @@ details pre { margin: 8px 0 0; padding: 10px; background: var(--surface-2); bord
 import { createFaceCheck } from './face-check-page.js';
 // Each result goes to the demo page that framed this one, on this origin only. Never the JWT.
 const post = (r) => { if (window.parent !== window) window.parent.postMessage({ type: 'muse-face-approval', ...r }, window.location.origin); };
-createFaceCheck({ doc: document, win: window, approval: true, onResult: post }).load();
+// The hold this dialog shows, from the frame's address; the server refuses any other.
+const hold = new URLSearchParams(window.location.search).get('hold') ?? '';
+createFaceCheck({ doc: document, win: window, approval: /^[0-9a-f-]{36}$/.test(hold) ? hold : 'none', onResult: post }).load();
 // The frame's height follows its content (the scanner grows and shrinks), so the dialog is the only thing that scrolls.
 const size = () => { if (window.parent !== window) window.parent.postMessage({ type: 'muse-face-frame-size', height: Math.ceil(document.documentElement.scrollHeight) }, window.location.origin); };
 new ResizeObserver(size).observe(document.body);

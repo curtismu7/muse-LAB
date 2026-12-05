@@ -36,7 +36,7 @@ export function ApproveButtons({ hold, onApprove, busy, where = 'chat', real = f
   );
 }
 
-const maskId = (v) => (typeof v === 'string' && v.length > 8 ? `${v.slice(0, 4)}…${v.slice(-4)}` : v);
+const maskId = (v) => (typeof v === 'string' && v.length > 8 ? `${v.slice(0, 4)}…${v.slice(-4)}` : '(hidden)');
 
 // What the Book a flight banner says about one result from the Real scanner (a message from face-approve.html). Plain words; never booked here.
 export function realFaceSteps(r) {
@@ -53,7 +53,7 @@ export function realFaceSteps(r) {
 
 // Real: the face dialog for a booking the real gateway held. The scanner runs in face-approve.html, framed here, because that page has the
 // content security policy that keeps the scanner's own log from leaving (this page has none). Messages are taken from that frame only.
-// ask: { transaction, onResult(r), close() }.
+// ask: { holdId, transaction, onResult(r), close() }.
 export function RealFaceApproval({ ask }) {
   const frame = useRef(null);
   const close = useRef(null);
@@ -74,7 +74,7 @@ export function RealFaceApproval({ ask }) {
     <FloatingDialog isOpen title="Approve with your face" footer={null} className="modal" testId="real-face-modal" defaultWidth={520} defaultHeight={780} minHeight={320}>
       <p>The gateway is holding this booking until you approve it. PingOne Recognize checks your face and signs the details below.</p>
       {t && <TransactionList t={t} />}
-      <iframe ref={frame} className="face-frame" title="PingOne Recognize face check" src="/face-approve.html" allow="camera" style={{ height }} data-testid="real-face-frame" />
+      <iframe ref={frame} className="face-frame" title="PingOne Recognize face check" src={`/face-approve.html?hold=${encodeURIComponent(ask.holdId ?? '')}`} allow="camera" style={{ height }} data-testid="real-face-frame" />
       <p className="small muted">Real: your camera and PingOne Recognize. The gateway does not check face approvals yet, so the booking stays held after a match.</p>
       <div className="modal-actions">
         <button type="button" ref={close} data-default-button onClick={ask.close} data-testid="real-face-close">Close</button>

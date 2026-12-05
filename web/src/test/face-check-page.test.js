@@ -121,7 +121,7 @@ describe('A5: approval mode (face-approve.html in the booking dialog)', () => {
   const jwtWith = (td) => `${enc({ alg: 'ES256', kid: 'FACE' })}.${enc({ sub: UID, iat: 1, ...(td === undefined ? {} : { td }) })}.c2ln`;
   it('Check signs the transaction the server issued, and reports a match without the JWT', async () => {
     const onResult = vi.fn();
-    const t = page({ configs: [APPROVE], approval: true, onResult, markup: approveHtml });
+    const t = page({ configs: [APPROVE], approval: 'h-1', onResult, markup: approveHtml });
     await t.fc.load(); await t.fc.start();
     expect(scanner().tagName).toBe('KL-AUTH');
     expect(scanner().getAttribute('transaction-data')).toBe(TXD);
@@ -130,10 +130,19 @@ describe('A5: approval mode (face-approve.html in the booking dialog)', () => {
     expect(onResult).toHaveBeenCalledWith({ ok: true, mode: 'auth', title: 'Face recognised', signedMatches: true });
     expect(JSON.stringify(onResult.mock.calls)).not.toContain('c2ln');
     expect(t.$('fc-result').textContent).toContain('The booking is still held');
+    // Review 1: the signed booking (td) holds the user id; every claim row shows it masked.
+    expect(t.$('fc-result').textContent).toContain('0000…89ab');
+    expect(t.$('fc-result').textContent).not.toContain(UID);
+  });
+  it('signed out while the dialog is open: words that work inside the dialog (no reload, no page link)', async () => {
+    const t = page({ configs: [{ ...APPROVE, username: null }], approval: 'h-1', markup: approveHtml });
+    await t.fc.load();
+    expect(t.$('fc-state').textContent).toContain('Close this dialog, sign in again, then approve the booking again.');
+    expect(t.$('fc-state').querySelector('button')).toBeNull();
   });
   it('a JWT whose td is not the issued transaction is reported as not matching', async () => {
     const onResult = vi.fn();
-    const t = page({ configs: [APPROVE], approval: true, onResult, markup: approveHtml });
+    const t = page({ configs: [APPROVE], approval: 'h-1', onResult, markup: approveHtml });
     await t.fc.load(); await t.fc.start();
     fire(scanner(), 'success', { jwt: jwtWith('{"other":1}') });
     expect(onResult.mock.calls[0][0].signedMatches).toBe(false);
@@ -143,7 +152,7 @@ describe('A5: approval mode (face-approve.html in the booking dialog)', () => {
   });
   it('Enrol sends no transaction; an error is reported with its code', async () => {
     const onResult = vi.fn();
-    const t = page({ configs: [APPROVE], approval: true, onResult, markup: approveHtml });
+    const t = page({ configs: [APPROVE], approval: 'h-1', onResult, markup: approveHtml });
     await t.fc.load(); t.fc.setAction('enroll'); await t.fc.start();
     expect(scanner().tagName).toBe('KL-ENROLL');
     expect(scanner().hasAttribute('transaction-data')).toBe(false);
@@ -152,7 +161,7 @@ describe('A5: approval mode (face-approve.html in the booking dialog)', () => {
   });
   it('nothing held, or held for another user: no scan, and a plain notice', async () => {
     for (const [reason, text] of [['no_hold', 'Nothing is waiting for approval'], ['other_user', 'This booking was held for another user']]) {
-      const t = page({ configs: [{ enabled: false, reason }], approval: true, markup: approveHtml });
+      const t = page({ configs: [{ enabled: false, reason }], approval: 'h-1', markup: approveHtml });
       await t.fc.load(); await t.fc.start();
       expect(t.loadSdk).not.toHaveBeenCalled();
       expect(t.$('fc-state').textContent).toContain(text);

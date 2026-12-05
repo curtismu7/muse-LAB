@@ -29,7 +29,7 @@ function visitor(base) {
   };
   return { get: (p) => call('GET', p), post: (p, b) => call('POST', p, b ?? {}) };
 }
-async function liveBoot(extraEnv, callReply = null) {
+async function liveBoot(extraEnv, callReply = null, { token = AGENT_TOKEN } = {}) {
   const routes = {
     [GW]: (init) => {
       if (!init.headers.authorization) return json(401, {}, { 'www-authenticate': 'Bearer resource_metadata="https://gw.example/.well-known/oauth-protected-resource/pft/mcp"' });
@@ -38,7 +38,7 @@ async function liveBoot(extraEnv, callReply = null) {
     },
     'https://gw.example/.well-known/oauth-protected-resource/pft/mcp': () => json(200, { authorization_servers: ['https://gw.example/pft'] }),
     'https://gw.example/.well-known/oauth-authorization-server/pft': () => json(200, { issuer: 'https://gw.example/pft', authorization_endpoint: 'https://gw.example/pft/authorize', token_endpoint: 'https://gw.example/pft/token', scopes_supported: ['openid'], code_challenge_methods_supported: ['S256'] }),
-    [`${P1}/token`]: () => json(200, { access_token: AGENT_TOKEN }),
+    [`${P1}/token`]: () => json(200, { access_token: token }),
   };
   const seen = [];
   const fetchImpl = async (url, init) => { seen.push(String(url)); const r = routes[String(url)]; if (!r) throw new Error(`unexpected ${url}`); return r(init); };
@@ -109,9 +109,9 @@ test('Review 1: the lab switched to Mock, then Reset: the page stays off (realNo
 
 // ---- Real face approval of a booking the gateway held (spec "Real face approval in the booking flow") ----------------------------
 const HELD = () => json(428, { error: 'hitl_required', hitl: true, decision: 'PERMIT', challengeId: 'gw-challenge-1' });
-async function heldBooking(callReply = HELD) {
+async function heldBooking(callReply = HELD, opts) {
   let reply = callReply;
-  const t = await liveBoot(RECOGNIZE, (init) => reply(init));
+  const t = await liveBoot(RECOGNIZE, (init) => reply(init), opts);
   await t.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH103', channel: 'agent' });
   assert.equal((await t.signIn()).status, 200);
   return { ...t, setReply: (r) => { reply = r; } };
@@ -134,7 +134,7 @@ test('A2: a Real 428 is a hold; the approval route signs its fields for the sess
     assert.equal(s.booking.status, 'consent_pending');
     assert.match(s.booking.holdId, /^[0-9a-f-]{36}$/);
     assert.deepEqual(s.booking.approval.transaction, { v: 1, purpose: 'approve_booking', challengeId: 'gw-challenge-1', tool: 'book_airline_flight', flight_number: 'SH103', amount: 480, sub: 'p1-user-sam', agent: 'client1' });
-    const a = await t.v.post('/api/recognize/approval', { sub: 'someone-else', flight_number: 'SH999', amount: 1, challengeId: 'x' });
+    const a = await t.v.post('/api/recognize/approval', { holdId: s.booking.holdId, sub: 'someone-else', flight_number: 'SH999', amount: 1, challengeId: 'x' });
     assert.equal(a.status, 200);
     assert.equal(a.headers.get('cache-control'), 'no-store');
     assert.deepEqual(Object.keys(a.json).sort(), ['customer', 'enabled', 'serviceUrl', 'transactionData', 'username']);
@@ -144,7 +144,7 @@ test('A2: a Real 428 is a hold; the approval route signs its fields for the sess
     assert.deepEqual(fields, s.booking.approval.transaction, 'the hold\'s fields, not the body\'s');
     assert.ok(Math.abs(iat - Date.now() / 1000) < 5);
     assert.match(nonce, /^[0-9a-f]{24}$/);
-    const b = JSON.parse((await t.v.post('/api/recognize/approval')).json.transactionData);
+    const b = JSON.parse((await t.v.post('/api/recognize/approval', { holdId: s.booking.holdId })).json.transactionData);
     assert.notEqual(b.nonce, nonce, 'each Start gets a fresh nonce');
     assert.ok(!JSON.stringify(a.json).includes(AGENT_TOKEN), 'no token');
   } finally { await t.app.close(); }
@@ -171,12 +171,13 @@ test('A3: no hold is 409 no_hold: before any booking, after a 403 or a 200 booki
   ]) {
     const h = await heldBooking();
     try {
-      assert.equal((await h.v.post('/api/recognize/approval')).status, 200, 'held first');
+      const was = (await h.v.get('/api/session')).json.booking.holdId;
+      assert.equal((await h.v.post('/api/recognize/approval', { holdId: was })).status, 200, 'held first');
       h.setReply(reply);
       await h.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH103', channel: 'agent' });
       const s = (await h.v.get('/api/session')).json;
       assert.equal(s.booking.holdId, undefined);
-      assert.equal((await h.v.post('/api/recognize/approval')).status, 409);
+      assert.equal((await h.v.post('/api/recognize/approval', { holdId: was })).status, 409);
     } finally { await h.app.close(); }
   }
   const h = await heldBooking();
@@ -205,5 +206,50 @@ test('Real without Recognize settings: the approval route says not_configured ev
     await t.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH103', channel: 'agent' });
     await t.signIn();
     assert.deepEqual((await t.v.post('/api/recognize/approval')).json, { enabled: false, reason: 'not_configured' });
+  } finally { await t.app.close(); }
+});
+
+test('Review 2: the frame must name the hold the dialog shows; another or no hold id is 409, and a new hold replaces the old one', async () => {
+  const t = await heldBooking(() => json(428, { error: 'hitl_required', challengeId: 'gw-a' }));
+  try {
+    const a = (await t.v.get('/api/session')).json.booking.holdId;
+    for (const body of [{}, { holdId: 'other' }, { holdId: null }, { holdId: [a] }]) {
+      assert.deepEqual((await t.v.post('/api/recognize/approval', body)).json, { enabled: false, reason: 'no_hold' }, JSON.stringify(body));
+    }
+    t.setReply(() => json(428, { error: 'hitl_required', challengeId: 'gw-b' }));
+    await t.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH107', channel: 'agent' });
+    const b = (await t.v.get('/api/session')).json.booking.holdId;
+    assert.notEqual(a, b);
+    assert.equal((await t.v.post('/api/recognize/approval', { holdId: a })).status, 409, 'the dialog for the old hold cannot sign the new one');
+    const tx = JSON.parse((await t.v.post('/api/recognize/approval', { holdId: b })).json.transactionData);
+    assert.deepEqual([tx.challengeId, tx.flight_number], ['gw-b', 'SH107']);
+  } finally { await t.app.close(); }
+});
+
+test('Review 3: a Reset (and a new sign-in) while the booking call is out leaves no hold when the 428 arrives', async () => {
+  let midCall = async () => {};
+  const t = await heldBooking(async () => { await midCall(); return json(428, { error: 'hitl_required', challengeId: 'gw-r' }); });
+  try {
+    // Book again; while the gateway call is out, the user resets and signs in again (same user, new session). The late 428 is not a hold.
+    midCall = async () => {
+      midCall = async () => {};
+      await t.v.post('/api/reset'); await t.v.post('/api/gateway-mode', { mode: 'live' });
+      await t.v.post('/api/discover'); await t.v.post('/api/live/register');
+      assert.equal((await t.signIn()).status, 200);
+    };
+    await t.v.post('/api/live/ask', { scenario: 'book', flightId: 'SH103', channel: 'agent' });
+    const s = (await t.v.get('/api/session')).json;
+    assert.equal(s.booking?.holdId, undefined);
+    assert.deepEqual((await t.v.post('/api/recognize/approval', { holdId: 'any' })).json, { enabled: false, reason: 'no_hold' });
+  } finally { await t.app.close(); }
+});
+
+test('Review 4: a token with no usable subject gets no hold (no approval anyone could give)', async () => {
+  const noSub = jwt({ iss: 'https://auth.pingone.com/env1', aud: 'client1', exp: 9999999999 });
+  const t = await heldBooking(HELD, { token: noSub });
+  try {
+    const s = (await t.v.get('/api/session')).json;
+    assert.equal(s.booking.status, 'consent_pending');
+    assert.equal(s.booking.holdId, undefined);
   } finally { await t.app.close(); }
 });

@@ -10,10 +10,10 @@ const send = (data, source, origin = window.location.origin) => act(() => { wind
 
 describe('A6: the Real face dialog', () => {
   it('frames the scanner page with the camera allowed, shows the booking details with the user id masked, and says the booking stays held', () => {
-    render(<RealFaceApproval ask={{ transaction: TX, onResult: vi.fn(), close: vi.fn() }} />);
+    render(<RealFaceApproval ask={{ holdId: 'h-1', transaction: TX, onResult: vi.fn(), close: vi.fn() }} />);
     const dialog = screen.getByRole('dialog', { name: 'Approve with your face' });
     const frame = within(dialog).getByTestId('real-face-frame');
-    expect(frame.getAttribute('src')).toBe('/face-approve.html');
+    expect(frame.getAttribute('src')).toBe('/face-approve.html?hold=h-1', 'the frame names the hold this dialog shows');
     expect(frame.getAttribute('allow')).toBe('camera');
     expect(dialog).toHaveTextContent('SH103');
     expect(dialog).toHaveTextContent('$480');
@@ -43,6 +43,11 @@ describe('A6: the Real face dialog', () => {
     expect(frame.style.height).toBe('1600px');
     send({ type: 'muse-face-frame-size', height: 10 }, window);
     expect(frame.style.height).toBe('1600px');
+  });
+  it('review 6: a short user id is hidden, not shown in full', () => {
+    render(<RealFaceApproval ask={{ holdId: 'h-1', transaction: { ...TX, sub: 'sam' }, onResult: vi.fn(), close: vi.fn() }} />);
+    expect(screen.getByTestId('face-transaction')).toHaveTextContent('(hidden)');
+    expect(screen.getByTestId('face-transaction').textContent).not.toMatch(/\bsam\b/);
   });
   it('Close resolves the dialog', () => {
     const close = vi.fn();

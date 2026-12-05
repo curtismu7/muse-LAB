@@ -330,7 +330,7 @@ export default function App() {
     // Real: the real scanner in the face dialog. The latest result shows on the Book a flight banner (the chat is not shown in Real); the
     // booking stays held (the gateway check is not built).
     if (hold.real && method === 'face') {
-      await new Promise((close) => setRealFace({ transaction: hold.approval?.transaction, onResult: (r) => { const lines = realFaceSteps(r); setRealFaceNote({ holdId: hold.id, lines }); }, close }));
+      await new Promise((close) => setRealFace({ holdId: hold.id, transaction: hold.approval?.transaction, onResult: (r) => { const lines = realFaceSteps(r); setRealFaceNote({ holdId: hold.id, lines }); }, close }));
       setRealFace(null);
       return;
     }

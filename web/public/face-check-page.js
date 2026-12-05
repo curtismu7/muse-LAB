@@ -3,8 +3,8 @@
 // Rules it keeps: the settings are fetched again on every Start (a switch to Mock or a sign-out elsewhere stops it);
 // one scan at a time; a scan that was replaced or reset can no longer write a result; the result is labelled with the
 // action the scan STARTED with; Diagnostics never shows the JWT, a picture or the user id.
-// approval: true is the booking approval (face-approve.html, framed in the demo's face dialog): the settings come from
-// POST /api/recognize/approval with the transaction the server issued for the held booking, Check signs it, and each result
+// approval: the held booking's id, for the booking approval (face-approve.html, framed in the demo's face dialog): the settings
+// come from POST /api/recognize/approval { holdId } with the transaction the server issued for that hold, Check signs it, and each result
 // goes to onResult as { ok, mode, title, code?, signedMatches? } (never the JWT).
 import { explainRecognizeError, describeRecognizeJwt } from './face-check-errors.js';
 
@@ -84,10 +84,10 @@ export function defaultLoadSdk(doc) {
   };
 }
 
-export function createFaceCheck({ doc = document, win = window, fetchConfig, loadSdk, approval = false, onResult = null } = {}) {
+export function createFaceCheck({ doc = document, win = window, fetchConfig, loadSdk, approval = null, onResult = null } = {}) {
   const $ = (id) => doc.getElementById(id);
   const getConfig = fetchConfig ?? (approval
-    ? async () => { const r = await win.fetch('/api/recognize/approval', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: '{}', cache: 'no-store' }); return r.json(); }
+    ? async () => { const r = await win.fetch('/api/recognize/approval', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ holdId: approval }), cache: 'no-store' }); return r.json(); }
     : async () => { const r = await win.fetch('/api/recognize/config', { headers: { accept: 'application/json' }, cache: 'no-store' }); return r.json(); });
   const report = (r) => { try { onResult?.(r); } catch { /* the page's own handler */ } };
   const sdk = loadSdk ?? defaultLoadSdk(doc);
@@ -155,7 +155,9 @@ export function createFaceCheck({ doc = document, win = window, fetchConfig, loa
       $('fc-who').textContent = ''; ready(false, 'Recognize is not set up.'); return false;
     }
     if (!c.username) {
-      state.append(notice('warn', 'Sign in first', 'The face is tied to the signed-in PingOne user. Sign in as Sam on the Personal Agent page, then come back and reload this page.', approval ? undefined : { label: 'Open Personal Agent', run: () => { win.location.href = '/'; } }));
+      state.append(approval
+        ? notice('warn', 'Sign in first', 'The face is tied to the signed-in PingOne user. Close this dialog, sign in again, then approve the booking again.')
+        : notice('warn', 'Sign in first', 'The face is tied to the signed-in PingOne user. Sign in as Sam on the Personal Agent page, then come back and reload this page.', { label: 'Open Personal Agent', run: () => { win.location.href = '/'; } }));
       $('fc-who').textContent = ''; ready(false, 'Sign in on the Personal Agent page first.'); return false;
     }
     const who = $('fc-who'); who.replaceChildren();
@@ -217,7 +219,9 @@ export function createFaceCheck({ doc = document, win = window, fetchConfig, loa
       result.replaceChildren(notice('ok', title, body));
       if (d.ok) {
         const dl = doc.createElement('dl'); dl.className = 'kv';
-        const row = (k, v) => { const dt = doc.createElement('dt'); dt.textContent = k; const dd = doc.createElement('dd'); const c = doc.createElement('code'); c.textContent = typeof v === 'string' ? v : JSON.stringify(v); dd.append(c); dl.append(dt, dd); };
+        // The user id is masked in every value, including inside a claim such as td (the signed booking holds it).
+        const hide = (t) => (typeof cfg?.username === 'string' && cfg.username.length >= 4 ? t.split(cfg.username).join(maskId(cfg.username)) : t);
+        const row = (k, v) => { const dt = doc.createElement('dt'); dt.textContent = k; const dd = doc.createElement('dd'); const c = doc.createElement('code'); c.textContent = hide(typeof v === 'string' ? v : JSON.stringify(v)); dd.append(c); dl.append(dt, dd); };
         row('Signing algorithm', `${d.alg ?? '?'} (key ${d.kid ?? '?'})`);
         row('Claims', d.claimNames.join(', '));
         for (const [k, v] of Object.entries(d.claims)) row(k, v);
