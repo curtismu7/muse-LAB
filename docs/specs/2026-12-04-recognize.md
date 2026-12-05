@@ -46,6 +46,12 @@ Sign-in (owner run, recorded here): 12. first sign-in enrolls; MEDIUM risk asks 
 ## Unhappy paths
 No camera or permission denied, unsupported browser, not enrolled, liveness fails (3 tries), capture closed (pending approval expires after 300 s), two tabs (one pending approval per challenge), Recognize down (fail closed). Every one leaves the booking held, with a plain message.
 
+## Face check page (owner decision 2026-12-05)
+The spike's test page becomes part of the demo: `web/public/face-check.html`, Real only, in the static pages' look (shell bar, shared tokens, `.notice`, `.card`, `.kv`, one primary). Not the booking flow (Part A stays as specified above).
+- `GET /api/recognize/config`: Mock `{enabled:false, reason:'mock'}`; Real without settings `{enabled:false, reason:'not_configured'}`; Real with `MUSE_RECOGNIZE=1`, `MUSE_RECOGNIZE_CUSTOMER`, `MUSE_RECOGNIZE_SERVICE_URL` (https/wss origin only) `{enabled:true, customer, serviceUrl, username}`, where `username` is the signed-in user's PingOne id from the server session, never from the request. No secret: the SDK needs neither an API key nor a token.
+- SDK 3.2.0 from the CDN with SRI, loaded only when the owner presses Start in Real. A page CSP allows the CDN and `*.keyless.technology` only, which refuses the SDK's Datadog log (spike S7).
+- Every SDK error code is shown in Muse's own words (what happened, what to do), with the code and a scrubbed Diagnostics block for Ping support (`face-check-errors.js`). A success shows the JWT's header and claims, the user id masked; the page never verifies or forwards the JWT.
+
 ## Out of scope
 Account recovery (Mobile SDK only), a mobile app, Verify auto-enroll (early access), the muse.ai connector path (an outside assistant has no page for a camera), recognition frames or any stored image, a de-enroll button.
 
