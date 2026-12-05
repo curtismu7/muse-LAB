@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createApp } from '../src/index.js';
-import { bookingToolResult, resolveBooking, toolsFor, validFlight } from '../src/connector.js';
+import { bookingToolResult, resolveBooking, toolsFor, validFlight, withoutPlaceholders, OPEN_FARE_NOTE } from '../src/connector.js';
 import { flightForDestination, validAmount } from '../src/fares.js';
 
 const GW = 'https://gw.example/muse-ig/mcp';
@@ -517,4 +517,39 @@ test('the tool descriptions and list_flights are honest about the price: a state
     assert.match(book.description, /Booked/); assert.ok(book.description.length < 1200);
     assert.ok(!/SH000/.test(JSON.stringify(book)) && !/SH000/.test(text(await a.call('list_flights', {}))), 'the open-fare id is internal; the agent is never told it');
   } finally { await a.close(); }
+});
+
+// Owner 2026-12-05: a booking at a stated price is stored on the airline's open-fare flight, whose id, route (AUS to "ANY") and times are placeholders. The airline's answer then read as the
+// trip booked ("SH000, AUS to ANY, March 19 2027" for "London for $620 tomorrow"). Muse takes those fields out of every stated-price answer, keeps the rest, and adds a note.
+const sh000 = { flightNumber: 'SH000', route: 'AUS to ANY', departureTime: '2027-03-19T09:00:00-06:00', arrivalTime: '2027-03-19T11:00:00-06:00' };
+const answer = (o, extra = []) => json(200, { result: { content: [{ type: 'text', text: JSON.stringify(o) }, ...extra.map((t) => ({ type: 'text', text: t }))] } });
+const noPlaceholders = (t) => { assert.doesNotMatch(t, /SH000|\bANY\b|2027|departure|arrival/i); };
+test('book_flight at a stated price: the open-fare placeholders (flight id, route, times) never reach the agent; the rest of the airline answer and a note do', async () => {
+  const a = await boot();
+  try {
+    a.script.book = (args) => answer({ booked: true, confirmationNumber: 'WSARFN', ...sh000, passengers: 1, cabin: 'Economy', amount: args.amount, fare: 650, fareSource: 'stated' }, ['Pre-approved under your agent limit']);
+    const r = await a.call('book_flight', { destination: 'London', amount: 620 });
+    assert.equal(r.result.isError, false);
+    assert.match(text(r), /^Booked a flight to London for \$650 \(price as you stated it\)\. Booking reference: WSARFN\./);
+    noPlaceholders(text(r));
+    // Everything else the airline said still reaches the agent: its fare (here not the one stated), the cabin, a second item.
+    assert.match(text(r), /"fare":650/); assert.match(text(r), /"cabin":"Economy"/); assert.match(text(r), /Pre-approved under your agent limit/);
+    assert.equal(r.result.content.at(-1).text, OPEN_FARE_NOTE);
+    // A stated price the airline did not book: still no placeholders, the note, and the airline's reason.
+    a.script.book = () => answer({ booked: false, reason: 'seat map closed', ...sh000 });
+    const n = await a.call('book_flight', { amount: 450 });
+    assert.match(text(n), /^The airline system answered \(not a confirmed booking\):/); assert.match(text(n), /seat map closed/); noPlaceholders(text(n)); assert.equal(n.result.content.at(-1).text, OPEN_FARE_NOTE);
+    a.script.book = () => json(200, { result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ booked: true, ...sh000 }) }] } });
+    const e = await a.call('book_flight', { amount: 450 });
+    assert.equal(e.result.isError, true); noPlaceholders(text(e));
+    // A catalogue booking passes the airline's answer through as before, route and all, with no note.
+    a.script.book = (args) => answer({ booked: true, confirmationNumber: 'CONF-1', flightNumber: args.flight_number, route: 'AUS to LHR', departureTime: '2027-03-19T09:00:00-06:00', fare: args.amount });
+    const c = await a.call('book_flight', { destination: 'London' });
+    assert.match(text(c), /^Booked a flight to London for \$620 \(airline price\)/); assert.match(text(c), /AUS to LHR/); assert.match(text(c), /2027-03-19/); assert.doesNotMatch(text(c), /placeholders/);
+  } finally { await a.close(); }
+});
+
+test('withoutPlaceholders takes out only the open-fare fields, and leaves text that is not a JSON object alone', () => {
+  assert.deepEqual(JSON.parse(withoutPlaceholders(JSON.stringify({ booked: true, ...sh000, origin: 'AUS', destination: 'ANY', departure_time: 'x', arrival_time: 'y', flight_number: 'SH000', fare: 620 }))), { booked: true, fare: 620 });
+  for (const t of ['Booked SH000', '[1,2]', 'null', '']) assert.equal(withoutPlaceholders(t), t);
 });
