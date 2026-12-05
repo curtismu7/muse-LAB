@@ -3,6 +3,9 @@
 // Rules it keeps: the settings are fetched again on every Start (a switch to Mock or a sign-out elsewhere stops it);
 // one scan at a time; a scan that was replaced or reset can no longer write a result; the result is labelled with the
 // action the scan STARTED with; Diagnostics never shows the JWT, a picture or the user id.
+// approval: the held booking's id, for the booking approval (face-approve.html, framed in the demo's face dialog): the settings
+// come from POST /api/recognize/approval { holdId } with the transaction the server issued for that hold, Check signs it, and each result
+// goes to onResult as { ok, mode, title, code?, signedMatches? } (never the JWT).
 import { explainRecognizeError, describeRecognizeJwt } from './face-check-errors.js';
 
 export const SDK = 'https://d3hz8ozgrmhn4r.cloudfront.net/sdk-web-components/3.2.0/index.js';
@@ -81,9 +84,12 @@ export function defaultLoadSdk(doc) {
   };
 }
 
-export function createFaceCheck({ doc = document, win = window, fetchConfig, loadSdk } = {}) {
+export function createFaceCheck({ doc = document, win = window, fetchConfig, loadSdk, approval = null, onResult = null } = {}) {
   const $ = (id) => doc.getElementById(id);
-  const getConfig = fetchConfig ?? (async () => { const r = await win.fetch('/api/recognize/config', { headers: { accept: 'application/json' }, cache: 'no-store' }); return r.json(); });
+  const getConfig = fetchConfig ?? (approval
+    ? async () => { const r = await win.fetch('/api/recognize/approval', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ holdId: approval }), cache: 'no-store' }); return r.json(); }
+    : async () => { const r = await win.fetch('/api/recognize/config', { headers: { accept: 'application/json' }, cache: 'no-store' }); return r.json(); });
+  const report = (r) => { try { onResult?.(r); } catch { /* the page's own handler */ } };
   const sdk = loadSdk ?? defaultLoadSdk(doc);
   let cfg = null; let action = 'auth'; let events = []; let run = 0; let busy = false; let current = null;
   const wire = [];
@@ -136,12 +142,22 @@ export function createFaceCheck({ doc = document, win = window, fetchConfig, loa
       $('fc-who').textContent = ''; ready(false, 'Real only: switch to Real on the Personal Agent page.'); return false;
     }
     chip.textContent = 'Real'; chip.dataset.tone = 'info';
+    if (!c.enabled && c.reason === 'no_hold') {
+      state.append(notice('info', 'Nothing is waiting for approval', 'The gateway is not holding a booking for you now. Run a booking in Book a flight; when the gateway holds it, approve it here.'));
+      $('fc-who').textContent = ''; ready(false, 'Nothing is held.'); return false;
+    }
+    if (!c.enabled && c.reason === 'other_user') {
+      state.append(notice('warn', 'This booking was held for another user', 'Sign in as the user the booking was held for, then try again.'));
+      $('fc-who').textContent = ''; ready(false, 'Held for another user.'); return false;
+    }
     if (!c.enabled) {
       state.append(notice('warn', 'PingOne Recognize is not set up here', 'Set MUSE_RECOGNIZE=1, MUSE_RECOGNIZE_CUSTOMER and MUSE_RECOGNIZE_SERVICE_URL (from the Recognize dashboard, Access Control tab) in Personal Agent\'s .env, restart it, then reload this page.'));
       $('fc-who').textContent = ''; ready(false, 'Recognize is not set up.'); return false;
     }
     if (!c.username) {
-      state.append(notice('warn', 'Sign in first', 'The face is tied to the signed-in PingOne user. Sign in as Sam on the Personal Agent page, then come back and reload this page.', { label: 'Open Personal Agent', run: () => { win.location.href = '/'; } }));
+      state.append(approval
+        ? notice('warn', 'Sign in first', 'The face is tied to the signed-in PingOne user. Close this dialog, sign in again, then approve the booking again.')
+        : notice('warn', 'Sign in first', 'The face is tied to the signed-in PingOne user. Sign in as Sam on the Personal Agent page, then come back and reload this page.', { label: 'Open Personal Agent', run: () => { win.location.href = '/'; } }));
       $('fc-who').textContent = ''; ready(false, 'Sign in on the Personal Agent page first.'); return false;
     }
     const who = $('fc-who'); who.replaceChildren();
@@ -184,7 +200,7 @@ export function createFaceCheck({ doc = document, win = window, fetchConfig, loa
     const set = { customer: cfg.customer, username: cfg.username, 'ws-url': cfg.serviceUrl, 'service-url': cfg.serviceUrl, lang: 'en', size: '375', theme: dark ? 'dark' : 'light' };
     if (mode === 'auth') {
       const n = Array.from(win.crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, '0')).join('');
-      set['transaction-data'] = JSON.stringify({ v: 1, purpose: 'face_check_test', nonce: n });
+      set['transaction-data'] = approval && typeof cfg.transactionData === 'string' ? cfg.transactionData : JSON.stringify({ v: 1, purpose: 'face_check_test', nonce: n });
     }
     for (const [k, v] of Object.entries(set)) el.setAttribute(k, v);
     el.setAttribute('enable-camera-instructions', '');
@@ -193,10 +209,19 @@ export function createFaceCheck({ doc = document, win = window, fetchConfig, loa
       if (!mine()) return;
       events.push({ at: 'success' });
       const d = describeRecognizeJwt(e.detail?.jwt);
-      result.replaceChildren(notice('ok', mode === 'enroll' ? 'Face enrolled' : 'Face recognised', mode === 'enroll' ? 'Recognize now has a face on record for this PingOne user. Choose Check to test it.' : 'Recognize matched the face and signed the result. In the booking flow this JWT is what the gateway checks.'));
+      // Whether Recognize signed exactly the transaction it was given (the JWT's td claim); only for an approval Check.
+      const td = d.ok ? d.claims.td : undefined;
+      const signedMatches = approval && mode === 'auth' ? (typeof td === 'string' ? td === cfg.transactionData : false) : undefined;
+      const title = mode === 'enroll' ? 'Face enrolled' : 'Face recognised';
+      const body = mode === 'enroll' ? `Recognize now has a face on record for this PingOne user. Choose Check to ${approval ? 'approve the booking' : 'test it'}.`
+        : approval ? `Recognize matched the face and signed the booking details${signedMatches ? '' : ' (the signed result did not carry them as issued)'}. The booking is still held: the gateway does not check face approvals yet.`
+          : 'Recognize matched the face and signed the result. Nothing checks this JWT yet: the gateway check is planned.';
+      result.replaceChildren(notice('ok', title, body));
       if (d.ok) {
         const dl = doc.createElement('dl'); dl.className = 'kv';
-        const row = (k, v) => { const dt = doc.createElement('dt'); dt.textContent = k; const dd = doc.createElement('dd'); const c = doc.createElement('code'); c.textContent = typeof v === 'string' ? v : JSON.stringify(v); dd.append(c); dl.append(dt, dd); };
+        // The user id is masked in every value, including inside a claim such as td (the signed booking holds it).
+        const hide = (t) => (typeof cfg?.username === 'string' && cfg.username.length >= 4 ? t.split(cfg.username).join(maskId(cfg.username)) : t);
+        const row = (k, v) => { const dt = doc.createElement('dt'); dt.textContent = k; const dd = doc.createElement('dd'); const c = doc.createElement('code'); c.textContent = hide(typeof v === 'string' ? v : JSON.stringify(v)); dd.append(c); dl.append(dt, dd); };
         row('Signing algorithm', `${d.alg ?? '?'} (key ${d.kid ?? '?'})`);
         row('Claims', d.claimNames.join(', '));
         for (const [k, v] of Object.entries(d.claims)) row(k, v);
@@ -207,6 +232,7 @@ export function createFaceCheck({ doc = document, win = window, fetchConfig, loa
       }
       lock(false);
       showDiag(component, { jwt: d.ok ? { alg: d.alg, kid: d.kid, claimNames: d.claimNames, hasJti: d.hasJti } : d });
+      report({ ok: true, mode, title, ...(signedMatches === undefined ? {} : { signedMatches }) });
     });
     el.addEventListener('error', (e) => {
       if (!mine()) return;
@@ -216,6 +242,7 @@ export function createFaceCheck({ doc = document, win = window, fetchConfig, loa
       result.replaceChildren(notice('error', x.title, `${x.body} (Recognize code: ${x.code})`, { label: 'Try again', run: start }));
       lock(false);
       showDiag(component); win.setTimeout(() => { if (mine()) showDiag(component); }, 600);
+      report({ ok: false, mode, title: x.title, code: x.code });
     });
     current = el;
     $('fc-stage').append(el);

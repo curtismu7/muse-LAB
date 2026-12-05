@@ -17,7 +17,7 @@ import { PLATFORMS, createPlatformEngine } from './platforms.js';
 import { chatgptKey, mountPfResource } from './pf-resource.js';
 import { callGateway, delegate, exchangeCode, piflowFor, startSignIn } from './liveauth.js';
 import { CHANNELS, MOCK_RISKS, createProtect } from './protect.js';
-import { approvalFields, approvalTransaction, checkApproval, recognizeWebConfig, simulatedFaceCheck } from './recognize.js';
+import { approvalFields, approvalTransaction, checkApproval, realApprovalFields, realApprovalTransaction, recognizeWebConfig, simulatedFaceCheck } from './recognize.js';
 import { PERSONAS, TOOLS, runTool } from './tools.js';
 import { shelfInfo } from './shelfLink.js';
 import { AGENT_LIMIT_DEFAULT, MEMBERS, PREMIUM_THRESHOLD, PREMIUM_TIERS, RULES, TIER_ATTRIBUTE, TIER_SOURCE_MOCK, TIER_SOURCE_REAL, fareFor, flightId, listFlights, memberFor } from './fares.js';
@@ -212,13 +212,30 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
   // The face check page's settings (Real only: realNow, the lab switch and this workspace; MUSE_RECOGNIZE=1). The username is the signed-in user's PingOne id from the
   // server's own session (Sam's direct sign-in, else the agent token's subject), never from the request. Fixed fields only.
   const recognizeWeb = recognizeWebConfig(env);
+  const plainSub = (x) => (typeof x === 'string' && x.length > 0 && x.length <= 128 ? x : null);
+  const sessionSub = (ws) => plainSub(ws.userLogin?.claims?.sub) ?? plainSub(ws.liveClaims?.sub);
   app.get('/api/recognize/config', (req, res) => {
     const ws = req.ws;
     res.set('Cache-Control', 'no-store');
     if (!realNow(req)) return res.json({ enabled: false, reason: 'mock' });
     if (!recognizeWeb) return res.json({ enabled: false, reason: 'not_configured' });
-    const sub = [ws.userLogin?.claims?.sub, ws.liveClaims?.sub].find((x) => typeof x === 'string' && x.length > 0 && x.length <= 128) ?? null;
-    res.json({ enabled: true, customer: recognizeWeb.customer, serviceUrl: recognizeWeb.serviceUrl, username: sub });
+    res.json({ enabled: true, customer: recognizeWeb.customer, serviceUrl: recognizeWeb.serviceUrl, username: sessionSub(ws) });
+  });
+  // Real face approval of the booking the gateway holds (spec "Real face approval in the booking flow"). The body's only field is `holdId`, the
+  // hold the dialog shows, which must be this workspace's one hold; its fields and the signed-in user decide the rest. Each call issues a new
+  // transaction (fresh time and nonce) for the scanner to sign.
+  app.post('/api/recognize/approval', (req, res) => {
+    const ws = req.ws;
+    res.set('Cache-Control', 'no-store');
+    if (!realNow(req)) return res.json({ enabled: false, reason: 'mock' });
+    if (!recognizeWeb) return res.json({ enabled: false, reason: 'not_configured' });
+    const base = { enabled: true, customer: recognizeWeb.customer, serviceUrl: recognizeWeb.serviceUrl };
+    const sub = sessionSub(ws);
+    if (!sub) return res.json({ ...base, username: null });
+    const hold = ws.realHold;
+    if (!hold || req.body?.holdId !== hold.id) return res.status(409).json({ enabled: false, reason: 'no_hold' });
+    if (hold.sub !== sub) return res.status(403).json({ enabled: false, reason: 'other_user' });
+    res.json({ ...base, username: sub, transactionData: JSON.stringify(realApprovalTransaction(hold)) });
   });
 
   app.get('/api/session', (req, res) => {
@@ -366,7 +383,7 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
     res.json(ws.discovery);
   });
 
-  const clearLive = (ws) => { ws.liveClient = null; ws.liveToken = null; ws.liveClaims = null; ws.liveSteps = []; ws.liveError = null; ws.liveAsk = null; ws.liveAnswer = null; ws.userLogin = null; ws.assistant = null; ws.booking = null; ws.bookings = []; ws.member = 'standard'; ws.agentLimit = null; ws.userToken = null; ws.liveTrace = null; ws.mockRisk = 'LOW'; };
+  const clearLive = (ws) => { ws.liveClient = null; ws.liveToken = null; ws.liveClaims = null; ws.liveSteps = []; ws.liveError = null; ws.liveAsk = null; ws.liveAnswer = null; ws.userLogin = null; ws.assistant = null; ws.booking = null; ws.bookings = []; ws.member = 'standard'; ws.agentLimit = null; ws.userToken = null; ws.liveTrace = null; ws.mockRisk = 'LOW'; ws.realHold = null; ws.liveGen = (ws.liveGen ?? 0) + 1; };
   // The tool result comes back as MCP text content holding JSON; Personal Agent reads the points out of it.
   const answerFrom = (steps) => {
     const r = steps.find((x) => x.n === 9)?.response;
@@ -379,11 +396,24 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
     const { tool, args, channel } = ws.liveAsk;
     // 'user' = Sam's own token (no act claim), held on the server only; 'agent' = the delegated token.
     const token = channel === 'user' ? ws.userToken : ws.liveToken;
+    const gen = ws.liveGen; // clearLive (Reset, sign-out, mode switch) changes it
     const steps = await callGateway(live, token, fetchImpl, { tool, args });
     for (const st of steps) addStep(ws, st);
     const bk = classifyBooking(steps.find((x) => x.n === 9), { flightId: args.flight_number, quoted: args.amount, tool, channel });
+    // A 428 is a hold a person can approve with their face (Real face approval). The gateway's own challenge id is kept when it sent a plain one.
+    // Only while the session that sent the call is still the one signed in (a Reset, sign-out or mode switch during the call leaves no hold),
+    // and only for a user whose id is known (an approval is that user's).
+    const b9 = steps.find((x) => x.n === 9)?.response?.body;
+    const challenge = typeof b9?.challengeId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(b9.challengeId) ? b9.challengeId : null;
+    const sameSession = ws.liveGen === gen && (channel === 'user' ? ws.userToken : ws.liveToken) === token;
+    const heldFor = sameSession ? plainSub(channel === 'user' ? ws.userLogin?.claims?.sub : ws.liveClaims?.sub) : null;
+    const id = randomUUID();
+    ws.realHold = bk.status === 'consent_pending' && heldFor ? {
+      id, challengeId: challenge ?? id, tool, args: { flight_number: args.flight_number, amount: args.amount },
+      sub: heldFor, agent: channel === 'agent' ? (live.idp?.clientId ?? 'personal-agent') : null,
+    } : null;
     // "What Privilege did": the call as sent and answered, for the page. The token is shown by its length only; every secret is scrubbed from it.
-    ws.booking = { ...bk, trace: traceOf(ws, steps, token) };
+    ws.booking = { ...bk, ...(ws.realHold ? { holdId: id, approval: { transaction: realApprovalFields(ws.realHold) } } : {}), trace: traceOf(ws, steps, token) };
     if (bk.status === 'booked') ws.bookings.push({ flightId: bk.flightId, fare: bk.fare, confirmation: bk.confirmation, mode: 'live', at: bk.at });
     ws.liveAnswer = null;
   };
@@ -423,7 +453,7 @@ export function createApp(env = process.env, { fetchImpl: rawFetch = fetch } = {
       if (!Number.isFinite(quoted) || quoted <= 0 || quoted > 100000) return res.status(400).json({ error: 'bad fare', detail: 'The quoted fare must be a number above 0 and at most 100000.' });
       const channel = req.body.channel === 'user' ? 'user' : 'agent';
       ws.liveAsk = { prompt: `Book ${id}`, tool: bookingTool(env), args: { flight_number: id, amount: quoted }, scenario: 'book', channel };
-      ws.liveAnswer = null; ws.liveError = null; ws.booking = null;
+      ws.liveAnswer = null; ws.liveError = null; ws.booking = null; ws.realHold = null;
       try {
         if (channel === 'user' ? ws.userToken : ws.liveToken) { await runAsk(ws); return res.json({ state: 'done' }); }
         ws.discovery = await liveDiscovery(live, fetchImpl);
