@@ -1,6 +1,6 @@
-// Turns a typed request into one tool call, the same calls the prompt chips make. Anything it cannot map gets a short
-// reply that says what Personal Agent can do. Pure function: no network, no state.
-const HELP = 'I can read your calendar, draft a note, send a payment, export records, or book a flight. Try "pay Acme 800", "export 25 rows", "book a flight to London" or "book a flight for 620".';
+// Turns a typed or picked request into one tool call (the chips and the All prompts list send text through here too). Anything it cannot
+// map gets a short question that says what Personal Agent can do, and no call. Pure function: no network, no state.
+const HELP = 'What would you like me to do? I can read your calendar, draft a note, send a payment, export records, or book a flight. Try "pay Acme 800", "export 25 rows", "book a flight to London" or "book a flight for 620".';
 
 // The flight a typed destination names, from the airline's flight list (the page loads it): a city, a 3-letter airport code or a route, case-insensitive.
 const norm = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
