@@ -38,8 +38,9 @@ test('the shared catalogue holds the nine contract flights with the contract far
 for (const s of ROWS) test(`scenario ${s.n}: ${s.caller} books ${s.flight} ($${s.fare}) as ${s.member} -> ${s.deny.length ? `DENY by ${s.deny.join(' and ')}` : 'passes both rules'}`, () => {
   assert.equal(fareFor(s.flight), s.fare);
   const r = fineCheck('flights.book', { flightId: s.flight }, { actor: s.caller, member: s.member });
-  assert.equal(r.result, s.deny.length ? 'deny' : 'allow');
-  assert.notEqual(r.result, 'step_up', 'over the limit is a hard deny, never a step-up');
+  // A booking that passes both rules: an agent's is held at the consent gate (as Real's 428), a person's books.
+  assert.equal(r.result, s.deny.length ? 'deny' : s.caller === 'agent' ? 'step_up' : 'allow');
+  if (r.result === 'step_up') assert.equal(r.consent, true, 'the only step-up is the consent gate after both rules pass; over the limit is a hard deny');
   assert.deepEqual((r.rules ?? []).map((x) => x.id), s.deny, 'every denying rule is listed, A before B');
   assert.deepEqual((r.rules ?? []).map((x) => x.code), s.deny.map((id) => Object.values(RULES).find((x) => x.id === id).code));
 });
@@ -97,11 +98,12 @@ test('the Mock agent limit: mockMember applies a whole-dollar limit, anything el
   assert.equal(MEMBERS.standard.agentSpendLimit, 500, 'the shared record is never mutated');
   assert.equal(mockMember('nope', 250).tier, 'Premier Silver', 'an unknown member falls back to standard, with the limit');
   const book = (flight, actor, member, limit, args = {}) => fineCheck('flights.book', { flightId: flight, ...args }, { actor, member, limit });
-  assert.equal(book('SH106', 'agent', 'standard', 1000).result, 'allow', '$620 under a $1000 limit');
+  // An agent's booking that passes both rules is held at the consent gate ('step_up'), so "passes" for an agent reads step_up here.
+  assert.equal(book('SH106', 'agent', 'standard', 1000).result, 'step_up', '$620 under a $1000 limit');
   assert.equal(book('SH106', 'agent', 'standard', undefined).result, 'deny', 'no limit means 500');
   assert.equal(book('SH103', 'agent', 'standard', 250).result, 'deny', '$480 over a $250 limit');
-  assert.equal(book('SH103', 'agent', 'standard', 480).result, 'allow', 'exactly the limit passes');
-  assert.equal(book('SH107', 'agent', 'premium', 1000).result, 'allow', '$940 under $1000 and premium');
+  assert.equal(book('SH103', 'agent', 'standard', 480).result, 'step_up', 'exactly the limit passes');
+  assert.equal(book('SH107', 'agent', 'premium', 1000).result, 'step_up', '$940 under $1000 and premium');
   assert.deepEqual(book('SH107', 'agent', 'standard', 1000).rules.map((r) => r.id), [B], 'under the limit, only the airline rule fires');
   assert.equal(book('SH107', 'human', 'premium', 250).result, 'allow', 'the limit only binds an agent');
   assert.equal(book('SH106', 'agent', 'standard', 500, { limit: 99999, agentSpendLimit: 99999 }).result, 'deny', 'a caller cannot raise its own limit');
@@ -134,7 +136,7 @@ async function runMock(v, s, args = {}) {
   assert.equal((await v.post('/api/member', { member: s.member })).status, 200);
   const via = s.caller === 'agent' ? 'muse' : 'browser';
   const a = await v.post('/api/authorize', { client: via });
-  if (a.json.status === 'consent_required') await v.post('/api/consent', { client: via, approve: true });
+  if (a.json.status === 'consent_required') await v.post('/api/consent', { client: via, approve: true, face: 'match' });
   return v.post('/api/request', { tool: 'flights.book', args: { flightId: s.flight, ...args }, via });
 }
 
@@ -159,6 +161,23 @@ test('end to end in Mock: all ten scenarios (nine contract rows and the no-tier 
         assert.equal(sess.booking.chip, 'simulated');
         assert.deepEqual(r.json.authorize.rulesDenied.map((x) => x.id), s.deny);
         assert.equal(r.json.authorize.decision, 'DENY');
+      } else if (s.caller === 'agent') {
+        // Both rules pass, then the consent gate holds the agent's booking (simulated 428) until Sam approves it with a face check.
+        assert.equal(r.json.outcome, 'held', `scenario ${s.n}`);
+        assert.equal(r.json.result, undefined, 'the tool did not run yet');
+        assert.deepEqual(sess.bookings, [], 'nothing is booked while held');
+        assert.equal(sess.booking.status, 'consent_pending');
+        assert.equal(sess.booking.holdId, r.json.id);
+        assert.equal(sess.booking.headline, 'Held for approval');
+        assert.equal(r.json.authorize.decision, 'PERMIT');
+        assert.equal(r.json.approval.transaction.amount, s.fare, 'the face check would sign the catalogue fare');
+        const ok = await v.post(`/api/approve/${r.json.id}`, { method: 'face', face: 'match' });
+        assert.equal(ok.json.outcome, 'approved', `scenario ${s.n}`);
+        const after = (await v.get('/api/session')).json;
+        assert.equal(after.bookings.length, 1);
+        assert.equal(after.bookings[0].fare, s.fare);
+        assert.equal(after.booking.status, 'booked');
+        assert.equal(after.booking.approvedBy, 'face');
       } else {
         assert.equal(r.json.outcome, 'allowed', `scenario ${s.n}`);
         assert.equal(r.json.result.fare, s.fare);
@@ -253,9 +272,10 @@ test('all ten rows in one session, in order, inside 60 seconds: booking calls ne
     const v = await mockSession(app.base);
     const got = [];
     for (const s of ROWS) got.push((await runMock(v, s)).json.outcome);
-    assert.deepEqual(got, ROWS.map((s) => (s.deny.length ? 'blocked' : 'allowed')), 'no row is held');
+    assert.deepEqual(got, ROWS.map((s) => (s.deny.length ? 'blocked' : s.caller === 'agent' ? 'held' : 'allowed')), 'no row is held by the burst check; only the agent rows that pass wait at the consent gate');
     const sess = (await v.get('/api/session')).json;
-    assert.deepEqual(sess.bookings.map((b) => b.flightId), ['SH103', 'SH104', 'SH106', 'SH108', 'SH107'], 'rows 1, 2, 5, 6 and 8 are on the ledger; row 10 (no tier) books nothing');
+    assert.deepEqual(sess.bookings.map((b) => b.flightId), ['SH106', 'SH108', 'SH107'], 'rows 5, 6 and 8 are on the ledger; rows 1 and 2 wait for approval; row 10 (no tier) books nothing');
+    assert.equal(sess.held.length, 2);
   } finally { await app.close(); }
 });
 
@@ -593,12 +613,12 @@ test('Mock end to end: the card sets the limit and the same booking changes deci
     const v = await mockSession(app.base);
     const agent = async (flight) => {
       const a = await v.post('/api/authorize', { client: 'muse' });
-      if (a.json.status === 'consent_required') await v.post('/api/consent', { client: 'muse', approve: true });
+      if (a.json.status === 'consent_required') await v.post('/api/consent', { client: 'muse', approve: true, face: 'match' });
       return v.post('/api/request', { tool: 'flights.book', args: { flightId: flight }, via: 'muse' });
     };
     assert.equal((await v.post('/api/booking/tier', { member: 'standard' })).status, 200);
     const base = await agent('SH103');
-    assert.equal(base.json.outcome, 'allowed', '$480 under the default $500');
+    assert.equal(base.json.outcome, 'held', '$480 under the default $500: both rules pass, the consent gate holds it');
     // the card: limit 250 -> the same $480 is now over
     assert.equal((await v.post('/api/booking/tier', { limit: 250 })).json.limit, 250);
     const over = await agent('SH103');
@@ -614,13 +634,13 @@ test('Mock end to end: the card sets the limit and the same booking changes deci
     assert.match(s.booking.hops[1].summary, /agent spend limit \$250/);
     // 1000 lets the $940 flight through for a premium member, and only the airline rule stops a standard one
     await v.post('/api/booking/tier', { member: 'premium', limit: 1000 });
-    assert.equal((await agent('SH107')).json.outcome, 'allowed');
+    assert.equal((await agent('SH107')).json.outcome, 'held');
     await v.post('/api/booking/tier', { member: 'standard' });
     const std = await agent('SH107');
     assert.deepEqual(std.json.fine.rules.map((r) => r.id), [B]);
     // exactly the limit passes; default goes back to 500 and leaves the tier alone
     await v.post('/api/booking/tier', { limit: 620 });
-    assert.equal((await agent('SH106')).json.outcome, 'allowed');
+    assert.equal((await agent('SH106')).json.outcome, 'held');
     await v.post('/api/booking/tier', { limit: 'default' });
     s = (await v.get('/api/session')).json;
     assert.deepEqual([s.agentLimit, s.agentLimitIsDefault, s.member], [500, true, 'standard']);
@@ -628,7 +648,7 @@ test('Mock end to end: the card sets the limit and the same booking changes deci
     // a direct booking is not limited
     await v.post('/api/booking/tier', { limit: 1 });
     const a = await v.post('/api/authorize', { client: 'browser' });
-    if (a.json.status === 'consent_required') await v.post('/api/consent', { client: 'browser', approve: true });
+    if (a.json.status === 'consent_required') await v.post('/api/consent', { client: 'browser', approve: true, face: 'match' });
     const human = await v.post('/api/request', { tool: 'flights.book', args: { flightId: 'SH106' }, via: 'browser' });
     assert.equal(human.json.outcome, 'allowed');
     // the limit cannot be set through the older /api/member route or by the booking arguments

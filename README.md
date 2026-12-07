@@ -11,7 +11,17 @@ DaVinci-shaped detection flow ("Muse-detect"). Each tool call then passes a Agen
 2. **Coarse check**: which personas may call a tool at all.
 3. **Fine check**: the business rule inside an allowed call (payments over 500 need a person; exports capped at 100 rows).
 
-The most restrictive answer wins. Held calls wait for a simulated CIBA approval.
+The most restrictive answer wins. Held calls wait for a person: a simulated CIBA approval on the phone, or a simulated PingOne Recognize face check (below).
+
+## PingOne Recognize: face checks (Mock)
+
+Spec: `docs/specs/2026-12-04-recognize.md`. In Mock everything is simulated: no camera, no SDK, nothing leaves the machine, and every dialog and trace hop says so.
+
+- **Approve a held call with your face.** As in Real, an agent's booking that passes both rules meets the consent gate (a simulated HTTP 428). The chat reply and the Book a flight banner offer **Approve on your phone (simulated CIBA)** and **Approve with your face (simulated)**. The face dialog shows what the approval signs (flight, amount, user, agent, hold id); the server builds that from the hold, never from the request. The approval is issued when you press the button, so a call can wait any length of time. The simulated gateway then checks the signed approval against the current call (the hold id, the user signed in now, the flight and amount; at most 300 seconds old; used once) before the tool runs, and books on the tier and limit the call was held under. No match leaves the call held, and nobody signed in cannot approve. Held payments and bursts can be approved the same way.
+- **Consent with your face.** When Personal Agent asks for a token, Sam consents with a face check; no match issues no token.
+- **Protect risk (simulated):** Low, Medium or High, beside "Who is calling". Medium asks Sam for a face check instead of blocking, High blocks. Changing it drops the callers' tokens so the next call asks PingOne again; Reset, sign-out and a mode switch put it back to Low.
+
+Real is not built yet: in Real, Muse still does not approve a 428, and the gateway check of a real Recognize approval is planned in the spec.
 
 ## Book a flight: two rules stop a booking
 
@@ -205,10 +215,10 @@ In Real, with the connector on, the page opens with a **Connect muse.ai** card (
 
 The card shows the MCP URL, client ID, "Client secret: none", PKCE S256, scope `mcp` and the redirect URI, each with a Copy button, then four steps:
 
-1. **Ask muse.ai to add it**: a copy-paste prompt filled with the real URL ("Set up an MCP connector for me. Name: <airline> Airline Connector. URL: <MCP URL>. It uses OAuth. If you can register yourself automatically, do that. If registration fails or asks for a client ID, use client ID <id>: it is a public client with no client secret, PKCE S256, scope mcp. ... list the tools you got."). The airline name comes from `MUSE_CONNECTOR_AIRLINE` (SkyHigh when unset); the client-ID sentence is left out when no `MUSE_CONNECTOR_CLIENT_ID` is set.
+1. **Ask muse.ai to add it**: a copy-paste prompt filled with the real URL ("Set up an MCP connector for me. Name: <airline> Airline Connector (or <airline> Connector when the name already ends in Airlines). URL: <MCP URL>. It uses OAuth. If you can register yourself automatically, do that. If registration fails or asks for a client ID, use client ID <id>: it is a public client with no client secret, PKCE S256, scope mcp. ... list the tools you got."). The airline name comes from `MUSE_CONNECTOR_AIRLINE` (AirGuard Airlines when unset); the client-ID sentence is left out when no `MUSE_CONNECTOR_CLIENT_ID` is set.
 2. **Sign in**: PingOne, as the demo user, then accept the "Allow the Airline Connector to act for you" screen.
 3. **Check you have four tools**: `loyalty_balance`, `get_loyalty_status`, `list_flights`, `book_flight`. Only two means muse.ai is on an old connector: remove it and add it again.
-4. **Try these prompts**, each with its outcome next to it on the card: "Book me a flight to London for $620 tomorrow" (blocked: over the $500 limit), "Book me a flight to Denver for $450 tomorrow" (booked at your $450, noting the airline lists $180), "Book me a flight to Denver tomorrow" (booked at the airline's $180), "Book me a flight to Seattle for $500 tomorrow" (booked: exactly at the limit), "List the flights I can book", "How many points do I have?". muse.ai's assistant asks for a destination and a day first, so include them; the connector ignores the day and only needs a price or a destination. If muse.ai has other airline tools, say "using the SkyHigh connector" to steer it.
+4. **Try these prompts**, each with its outcome next to it on the card: "Book me a flight to London for $620 tomorrow" (blocked: over the $500 limit), "Book me a flight to Denver for $450 tomorrow" (booked at your $450, noting the airline lists $180), "Book me a flight to Denver tomorrow" (booked at the airline's $180), "Book me a flight to Seattle for $500 tomorrow" (booked: exactly at the limit), "List the flights I can book", "How many points do I have?". muse.ai's assistant asks for a destination and a day first, so include them; the connector ignores the day and only needs a price or a destination. If muse.ai has other airline tools, say "using the AirGuard Airlines connector" to steer it.
 
 Below the steps, "How the prompts work" explains in plain words: a stated price is what the rules judge; a destination uses the airline's price (`list_flights` shows them); with both, your price wins and the answer says what the airline lists; your own limit (default $500) blocks an AI agent's booking over it, and the airline's rule is premium members only over $750; the outcomes are Booked (with a confirmation number), blocked (with the rule and the numbers) or held for approval; with a stated price the rules judge the price the agent states, which a real airline would price itself; and muse.ai's assistant asks for a destination and a day first, so include them (the connector ignores the day).
 

@@ -8,9 +8,10 @@ vi.mock('@forgerock/protect', () => ({ protect: vi.fn() }));
 
 import { ConsentModal } from '../App.jsx';
 import SignInModal from '../SignInModal.jsx';
+import FaceCheckModal, { ApproveButtons } from '../FaceCheck.jsx';
 
 describe('consent dialog', () => {
-  it('is a modal FloatingDialog with a title bar handle; the two buttons give the same answers; Escape does not answer (as before)', () => {
+  it('is a modal FloatingDialog with a title bar handle; consent is given with a simulated face check; Escape does not answer (as before)', () => {
     const resolve = vi.fn();
     render(<ConsentModal ask={{ prompt: 'Allow Personal Agent to read your calendar?', resolve }} />);
     const dialog = screen.getByRole('dialog', { name: 'Personal Agent is a bot' });
@@ -18,13 +19,42 @@ describe('consent dialog', () => {
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(within(dialog).getByTestId('fd-titlebar')).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull();
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Yes, I consent' }));
+    expect(dialog).toHaveTextContent(/simulated PingOne Recognize: no camera is used/i);
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Face matches (simulated)' }));
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
     expect(resolve).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'No, do not allow' }));
-    expect(resolve).toHaveBeenLastCalledWith(false);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, I consent' }));
-    expect(resolve).toHaveBeenLastCalledWith(true);
+    expect(resolve).toHaveBeenLastCalledWith('decline');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Face does not match (simulated)' }));
+    expect(resolve).toHaveBeenLastCalledWith('no_match');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Face matches (simulated)' }));
+    expect(resolve).toHaveBeenLastCalledWith('match');
+  });
+});
+
+describe('face approval of a held call', () => {
+  it('shows what the face check signs (flight, amount, agent, a short hold id) and answers with the button pressed', () => {
+    const resolve = vi.fn();
+    const transaction = { v: 1, purpose: 'approve_booking', challengeId: '0123456789abcdef', tool: 'flights.book', flight_number: 'SH103', amount: 480, sub: 'finance', agent: 'muse-agent', iat: 1, nonce: 'n' };
+    render(<FaceCheckModal ask={{ title: 'Approve with your face', prompt: 'Approve this call.', transaction, declineLabel: 'Not now', resolve }} />);
+    const list = screen.getByTestId('face-transaction');
+    expect(list).toHaveTextContent('SH103');
+    expect(list).toHaveTextContent('$480');
+    expect(list).toHaveTextContent('muse-agent');
+    expect(list).toHaveTextContent('01234567…');
+    expect(list).not.toHaveTextContent('0123456789abcdef');
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(resolve).toHaveBeenLastCalledWith('decline');
+  });
+
+  it('ApproveButtons offers the phone and the face, and passes the hold and the method', () => {
+    const onApprove = vi.fn();
+    const hold = { id: 'h1', approval: { transaction: {} } };
+    render(<ApproveButtons hold={hold} onApprove={onApprove} busy={false} where="banner" />);
+    fireEvent.click(screen.getByTestId('banner-approve-ciba'));
+    expect(onApprove).toHaveBeenLastCalledWith(hold, 'ciba');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve with your face (simulated)' }));
+    expect(onApprove).toHaveBeenLastCalledWith(hold, 'face');
   });
 });
 

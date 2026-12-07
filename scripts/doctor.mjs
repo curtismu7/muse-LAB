@@ -43,14 +43,17 @@ try {
   const book = async (flightId, via, member) => {
     await call('POST', '/api/member', { member });
     const a = await call('POST', '/api/authorize', { client: via });
-    if (a.json?.status === 'consent_required') await call('POST', '/api/consent', { client: via, approve: true });
+    if (a.json?.status === 'consent_required') await call('POST', '/api/consent', { client: via, approve: true, face: 'match' });
     return (await call('POST', '/api/request', { tool: 'flights.book', args: { flightId }, via })).json;
   };
   if (session.mode === 'mock') {
     await call('GET', '/api/session'); await call('POST', '/api/signin');
     const ids = (r) => (r?.authorize?.rulesDenied ?? []).map((x) => x.id).join('+');
     check('book: agent $620 is denied by your rule only', ids(await book('SH106', 'muse', 'standard')) === 'agent_spend_limit');
-    check('book: agent exactly $500 passes both rules', (await book('SH104', 'muse', 'standard'))?.outcome === 'allowed');
+    const held = await book('SH104', 'muse', 'standard');
+    check('book: agent exactly $500 passes both rules and is held at the consent gate', held?.outcome === 'held' && held?.authorize?.decision === 'PERMIT');
+    const faced = (await call('POST', `/api/approve/${held?.id}`, { method: 'face', face: 'match' })).json;
+    check('book: a simulated face approval releases the held booking', faced?.outcome === 'approved' && faced?.result?.fare === 500);
     check('book: Sam directly, $750 standard, passes', (await book('SH108', 'browser', 'standard'))?.outcome === 'allowed');
     check('book: Sam directly, $940 standard, is denied by the airline rule only', ids(await book('SH107', 'browser', 'standard')) === 'premium_only');
     check('book: Sam directly, $940, user with no airlineMemberTier, is denied by the airline rule only', ids(await book('SH107', 'browser', 'none')) === 'premium_only');

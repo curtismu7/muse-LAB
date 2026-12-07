@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
+// Same rule as the server's connectorName: a name that already ends in "Airline(s)" gets no second "Airline".
+const DEFAULT_AIRLINE = 'AirGuard Airlines';
+export const connectorName = (airline) => {
+  const a = String(airline ?? '').trim();
+  return !a ? 'Airline Connector' : /\bairlines?$/i.test(a) ? `${a} Connector` : `${a} Airline Connector`;
+};
+
 // "Connect muse.ai": tells a person exactly how to add the Airline Connector to muse.ai (a cloud assistant used as the MCP client) and how the
 // booking prompts work. The facts come from GET /api/connector/info (public facts only); nothing here is a secret.
 // Real / connector-enabled: the full card. Mock: one line saying the connector is not enabled in this mode.
@@ -7,10 +14,10 @@ import { useEffect, useRef, useState } from 'react';
 // Each example with what it does. muse.ai's assistant asks for a destination and a day before it acts, so the examples include both; the
 // connector ignores the day and needs only a price or a destination.
 export const EXAMPLES = [
-  { prompt: 'Book me a flight to London for $620 tomorrow', outcome: 'Blocked: over the $500 limit.' },
+  { prompt: 'Book me a flight to London for $620 tomorrow', outcome: 'Blocked by the default $500 limit. With a limit of $620 or more (Test controls under Book a flight) it goes through: booked, or held for approval.' },
   { prompt: 'Book me a flight to Denver for $450 tomorrow', outcome: 'Booked at your $450, noting the airline lists $180.' },
   { prompt: 'Book me a flight to Denver tomorrow', outcome: "Booked at the airline's $180." },
-  { prompt: 'Book me a flight to Seattle for $500 tomorrow', outcome: 'Booked: exactly at the limit.' },
+  { prompt: 'Book me a flight to Seattle for $500 tomorrow', outcome: 'Booked: exactly at the default limit.' },
   { prompt: 'List the flights I can book', outcome: 'Lists the flights and their prices.' },
   { prompt: 'How many points do I have?', outcome: 'Shows your points balance.' },
 ];
@@ -18,7 +25,7 @@ export const EXAMPLE_PROMPTS = EXAMPLES.map((e) => e.prompt);
 
 // The prompt a person pastes into muse.ai so that muse.ai sets the connector up itself.
 export function buildPrompt(info) {
-  const name = `${info.airline || 'SkyHigh'} Airline Connector`;
+  const name = connectorName(info.airline || DEFAULT_AIRLINE);
   const fallback = info.clientId
     ? ` If registration fails or asks for a client ID, use client ID ${info.clientId}: it is a public client with no client secret, PKCE S256, scope ${info.scope || 'mcp'}.`
     : '';
@@ -85,6 +92,7 @@ const HOW = (rules, airline) => [
   <><strong>What you get back.</strong> Booked, with a confirmation number. Blocked, with the rule that stopped it and the numbers. Or held for approval, which means nothing is booked until a person approves.</>,
   <><strong>One honest caveat.</strong> When you state a price, the rules judge the price the agent states. A real airline would price the ticket itself.</>,
   <><strong>Include a destination and "tomorrow".</strong> muse.ai's assistant asks for a destination and a day first, so include them. The connector ignores the day and only needs a price or a destination. If muse.ai has other airline tools, say "using the {airline} connector" to steer it to this one.</>,
+  <><strong>No date or route on a price booking.</strong> When you state a price, the demo airline stores the booking on a placeholder flight, so the answer has the price, a booking reference and, when the airline lists it, the destination you asked for, but no flight number, route or date. The day you asked for is not booked.</>,
 ];
 
 export default function ConnectMuseAi({ session, api }) {
@@ -177,7 +185,7 @@ export default function ConnectMuseAi({ session, api }) {
 
       <div className="cm-step" data-testid="cm-how">
         <h3>How the prompts work</h3>
-        <ol className="cm-how">{HOW(rules, info.airline || 'SkyHigh').map((t, i) => <li key={i}>{t}</li>)}</ol>
+        <ol className="cm-how">{HOW(rules, info.airline || DEFAULT_AIRLINE).map((t, i) => <li key={i}>{t}</li>)}</ol>
       </div>
     </section>
   );

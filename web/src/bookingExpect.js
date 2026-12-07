@@ -31,9 +31,11 @@ export function expectFor(row, { fare, limit, threshold }) {
   if (d.length === 2) return 'Denied by both rules';
   if (d[0] === 'agent_spend_limit') return fare > threshold ? 'Denied by your rule, even for a premium member' : 'Denied by your rule';
   if (d[0] === 'premium_only') return row.member === 'none' ? 'Denied by the airline rule: no tier set is not premium' : 'Denied by the airline rule';
-  if (fare === threshold) return `Allowed: exactly $${threshold} passes`;
-  if (fare > threshold) return `Allowed: premium members can book over $${threshold}`;
+  // Both rules pass. An agent's booking then meets the consent gate (Real: HTTP 428; Mock: simulated), so it waits for Sam.
+  const held = (s) => (row.caller === 'agent' ? `${s}; then held for Sam's approval` : s);
+  if (fare === threshold) return held(`Allowed: exactly $${threshold} passes`);
+  if (fare > threshold) return held(`Allowed: premium members can book over $${threshold}`);
   if (row.caller === 'human' && fare > limit) return 'Allowed: your rule only limits agents';
-  if (row.caller === 'agent' && fare === limit) return 'Allowed: exactly the limit passes';
-  return 'Allowed past both rules';
+  if (row.caller === 'agent' && fare === limit) return held('Allowed: exactly the limit passes');
+  return held('Allowed past both rules');
 }

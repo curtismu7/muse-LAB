@@ -3,11 +3,13 @@ import TopMenu from './top-menu/TopMenu.jsx';
 import ShelfLink from './components/ShelfLink.jsx';
 import VerifyMark from './components/VerifyMark.jsx';
 import ReturnLink from './return-link/ReturnLink.jsx';
+import ModeModal from './mode-modal/ModeModal.jsx';
 import { applyTheme, readTheme } from './ThemeToggle.jsx';
 import { applySize, readSize, saveSize } from './textsize.js';
 
 // The one frame every view of the bundle renders in (STANDALONE-UI-PATTERNS section 1): the shell bar first, then ONE <main class="page">
-// in the centred frame whose first child is the simulation banner (then the hand-off strip), then the view. Page order is pinned by
+// in the centred frame whose first child is the hand-off strip (when there is one), then the view; the Real-or-mock modal (shared mode-modal) sits
+// after <main>, so a view never remounts it. Page order is pinned by
 // web/src/test/shell-order.test.jsx. The view supplies its own <h1>; the bar's brand is not a heading.
 
 const FS_STEPS = { S: 0.85, M: 1, L: 1.15 };
@@ -26,22 +28,17 @@ function useFetchedMode(enabled) {
   return source;
 }
 
-const bannerFor = (mode) => (mode === 'real'
-  ? 'Real. This page talks to your configured PingOne and gateway. Nothing in this mode is simulated.'
-  : mode === 'mock'
-    ? 'Simulated. No PingOne tenant and no gateway is contacted in this build.'
-    : 'Checking whether this is the Mock or the Real build.');
-
 /**
- * mode: 'mock' | 'real' | null (no badge, no lookup) | undefined (look it up). menu: the TopMenu props only the view knows
- * (mode switch, presenter, reset, version). banner: the view's own banner node; without one a plain mode banner is shown.
+ * mode: 'mock' | 'real' | null (no badge, no modal, no lookup: the connector sign-in page) | undefined (look it up). menu: the TopMenu props only the view
+ * knows (mode switch, presenter, reset, version). modeLines: the view's own { mock, real } line for the modal; modeKey: its sessionStorage prefix (one per
+ * view, so dismissing it on one view does not hide another view's line). While the lookup is still running, or if it failed, no modal shows (the mode is not known).
  */
 // The one <h1> every view renders (the page title); the bar's brand is not a heading.
 export function PageTitle({ children, className }) {
   return <h1 className={className}>{children}</h1>;
 }
 
-export default function Frame({ brand = 'Personal Agent', mode, current = null, menu = {}, banner, strip = true, mainClass = '', children }) {
+export default function Frame({ brand = 'Personal Agent', mode, current = null, menu = {}, modeLines, modeKey = 'muse-page-mode', strip = true, mainClass = '', children }) {
   const fetched = useFetchedMode(mode === undefined);
   const shownMode = mode === undefined ? fetched : mode;
   const [theme, setTheme] = useState(readTheme);
@@ -64,6 +61,7 @@ export default function Frame({ brand = 'Personal Agent', mode, current = null, 
           <a href="/how-agent-connect-works.html">How it works</a>
           <a href="/how-agent-connect-works.html#connect">How customers connect</a>
           <a href="/clients.html">Claude, ChatGPT, Codex</a>
+          <a href="/face-check.html">Face check</a>
           <a href="/diagram" aria-current={current === 'diagram' ? 'page' : undefined}>Diagram</a>
         </nav>
         <TopMenu
@@ -78,10 +76,10 @@ export default function Frame({ brand = 'Personal Agent', mode, current = null, 
         </TopMenu>
       </header>
       <main className={`page ${mainClass}`.trim()} id="main">
-        {banner ?? <aside className="banner" data-state={shownMode === 'real' ? 'live' : undefined} role="note">{bannerFor(shownMode)}</aside>}
         {strip && <ReturnLink app="muse" />}
         {children}
       </main>
+      <ModeModal mode={shownMode} lines={modeLines} storageKey={modeKey} />
     </>
   );
 }

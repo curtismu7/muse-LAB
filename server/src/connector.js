@@ -11,6 +11,7 @@ import { createRefreshStore, newRefreshToken, REFRESH_FAMILY_CAP } from './refre
 import { SELF_MARK, simKeyOf } from './platforms.js';
 import { bookingTool, classifyBooking } from './booking.js';
 import { DESTINATION_MAX, OPEN_FARE_FLIGHT, OPEN_FARE_MAX, PREMIUM_THRESHOLD, RULES, fareFor, flightById, flightForDestination, flightId as flightIdOf, listFlights, validAmount } from './fares.js';
+import { connectorName, connectorServerName } from './connectorName.js';
 
 const b64u = (b) => b.toString('base64url');
 const rand = (n = 32) => b64u(randomBytes(n));
@@ -173,6 +174,18 @@ export function bookingToolResult(bk, flight, { bridge = false, limit = null, pl
 const PASS_ITEMS = 5;
 const PASS_CHARS = 4000;
 export const NOT_CONFIRMED = 'The airline system answered (not a confirmed booking):';
+// A booking at a stated price goes on the airline's open-fare flight, whose id, route (AUS to "ANY") and times are placeholders that would read as the trip booked (owner 2026-12-05).
+// Those fields are taken out of the airline's answer, which is otherwise passed on as before, and this note says why.
+export const OPEN_FARE_NOTE = 'Bookings at your price use this demo airline\'s open-fare flight, whose flight number, route and times are placeholders, so they are left out. The airline does not take a travel date.';
+const OPEN_FARE_FIELDS = ['flightNumber', 'flight_number', 'route', 'origin', 'destination', 'departureTime', 'arrivalTime', 'departure_time', 'arrival_time'];
+export function withoutPlaceholders(t) {
+  let o;
+  try { o = JSON.parse(t); } catch { return t; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return t;
+  const out = { ...o };
+  for (const k of OPEN_FARE_FIELDS) delete out[k];
+  return JSON.stringify(out);
+}
 export const scrubAnswer = (t) => String(t)
   .replace(/\bBearer\s+[\w~+/.=-]{8,}/gi, 'Bearer [redacted]')
   .replace(/\b((?:refresh|access)_token["']?\s*[:=]\s*["']?)[\w~+/.=-]{8,}/gi, '$1[redacted]')
@@ -191,7 +204,9 @@ export function passThroughResult(bk, flight, body, redact = (x) => x, plan = nu
   if (!items) return null;
   const isError = body.result.isError === true;
   const head = bk.status === 'booked' && !isError ? bookingToolResult(bk, flight, { plan }).content[0].text : NOT_CONFIRMED;
-  return { content: [head, ...items.map((t) => scrubAnswer(redact(t)).slice(0, PASS_CHARS))].map((text) => ({ type: 'text', text })), isError };
+  const stated = plan?.source === 'stated';
+  const shown = items.map((t) => scrubAnswer(redact(stated ? withoutPlaceholders(t) : t)).slice(0, PASS_CHARS));
+  return { content: [head, ...shown, ...(stated ? [OPEN_FARE_NOTE] : [])].map((text) => ({ type: 'text', text })), isError };
 }
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const PENDING_MS = 10 * 60 * 1000;
@@ -332,7 +347,7 @@ export function mountConnector(app, { env, live, fetchImpl = fetch, userFacts = 
 
   // Discovery (RFC 9728, RFC 8414). Public documents, so a plain CORS header is fine.
   const open = (req, res, next) => { res.set('Access-Control-Allow-Origin', '*').set('Cache-Control', 'public, max-age=60'); next(); };
-  const prm = { resource: `${PUBLIC}/mcp`, authorization_servers: [PUBLIC], bearer_methods_supported: ['header'], scopes_supported: ['mcp'], resource_name: airline ? `${airline} Airline Connector` : 'Airline Connector' };
+  const prm = { resource: `${PUBLIC}/mcp`, authorization_servers: [PUBLIC], bearer_methods_supported: ['header'], scopes_supported: ['mcp'], resource_name: connectorName(airline) };
   app.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'], open, (req, res) => res.json(prm));
   app.get(['/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'], open, (req, res) => res.json({
     issuer: PUBLIC, authorization_endpoint: `${PUBLIC}/connector/authorize`, token_endpoint: `${PUBLIC}/connector/token`,
@@ -585,7 +600,7 @@ export function mountConnector(app, { env, live, fetchImpl = fetch, userFacts = 
   }
   async function handle(msg, session) {
     const { id, method, params } = msg ?? {};
-    if (method === 'initialize') return rpc(id, { protocolVersion: PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[1], capabilities: { tools: { listChanged: false } }, serverInfo: { name: airline ? `${airline.toLowerCase().replace(/ +/g, '-')}-airline-connector` : 'airline-connector', version: '0.1.0' } });
+    if (method === 'initialize') return rpc(id, { protocolVersion: PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[1], capabilities: { tools: { listChanged: false } }, serverInfo: { name: connectorServerName(airline), version: '0.1.0' } });
     if (method === 'ping') return rpc(id, {});
     if (method === 'tools/list') return rpc(id, { tools: TOOLS });
     if (method === 'tools/call') {

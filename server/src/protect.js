@@ -7,11 +7,24 @@ export const CHANNELS = ['muse', 'browser'];
 const LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH']);
 const TIMEOUT_MS = 5000;
 
-export function assessCaller(via) {
-  if (via === 'browser') {
-    return { actor: 'human', mode: 'mock', signals: ['interactive browser session'], rule: 'Protect: a person is using the browser. No consent needed.' };
+export const MOCK_RISKS = ['LOW', 'MEDIUM', 'HIGH'];
+
+// risk: the Mock risk level the page picked (LOW unless set). HIGH blocks; MEDIUM asks Sam for a face check (simulated PingOne Recognize) instead
+// of blocking. An agent always needs Sam's consent, and /api/consent takes that consent with a face check at any level.
+export function assessCaller(via, risk = 'LOW') {
+  const level = MOCK_RISKS.includes(risk) ? risk : 'LOW';
+  const human = via === 'browser';
+  const base = human
+    ? { actor: 'human', mode: 'mock', signals: ['interactive browser session'] }
+    : { actor: 'agent', mode: 'mock', signals: ['agent client: Personal Agent', 'no direct input from Sam in this request'] };
+  if (level === 'HIGH') return { ...base, risk: level, deny: true, signals: [...base.signals, 'Protect risk level: HIGH (simulated)'], rule: 'Protect: risk is HIGH (simulated). The call is blocked.' };
+  if (level === 'MEDIUM') {
+    return { ...base, risk: level, face: true, signals: [...base.signals, 'Protect risk level: MEDIUM (simulated)'],
+      rule: human ? 'Protect: risk is MEDIUM (simulated). Sam is asked for a face check instead of being blocked.' : 'Protect: the caller is Personal Agent, an agent, and risk is MEDIUM (simulated). Sam is asked to consent with a face check.' };
   }
-  return { actor: 'agent', mode: 'mock', signals: ['agent client: Personal Agent', 'no direct input from Sam in this request'], rule: 'Protect: the caller is Personal Agent, an agent. Sam is asked to consent.' };
+  return human
+    ? { ...base, rule: 'Protect: a person is using the browser. No consent needed.' }
+    : { ...base, rule: 'Protect: the caller is Personal Agent, an agent. Sam is asked to consent.' };
 }
 
 function liveConfig(env) {
@@ -25,7 +38,7 @@ function liveConfig(env) {
 
 // Returns { mode, assess(via, ctx) }. assess never throws: a failed live call fails closed (deny).
 export function createProtect(env = {}, { fetchImpl = globalThis.fetch } = {}) {
-  if (env.PROTECT_MODE !== 'live') return { mode: 'mock', assess: async (via) => assessCaller(via) };
+  if (env.PROTECT_MODE !== 'live') return { mode: 'mock', assess: async (via, ctx = {}) => assessCaller(via, ctx.risk) };
   if (env.MUSE_HOSTED === '1') throw new Error('live Protect is owner-run only: refused in the hosted build');
   const cfg = liveConfig(env);
 

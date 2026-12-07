@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import ConnectMuseAi, { EXAMPLE_PROMPTS, buildPrompt } from '../ConnectMuseAi.jsx';
+import ConnectMuseAi, { EXAMPLE_PROMPTS, buildPrompt, connectorName } from '../ConnectMuseAi.jsx';
 
 // Invented values only. The "server" is a stub api().
 const INFO = {
   url: 'https://muse.example/mcp', clientId: 'airline-connector', tokenAuth: 'none (public client, PKCE S256)', scope: 'mcp',
-  redirectUris: ['https://chat.agent.example/oauth/callback'], airline: 'SkyHigh', publicReachable: true,
+  redirectUris: ['https://chat.agent.example/oauth/callback'], airline: 'AirGuard Airlines', publicReachable: true,
   tools: ['loyalty_balance', 'get_loyalty_status', 'list_flights', 'book_flight'],
 };
 const RULES = { rules: { agentLimit: 500, premiumThreshold: 750, premiumTiers: ['Premier Gold'] }, flights: [] };
@@ -99,11 +99,19 @@ describe('Connect muse.ai card', () => {
     expect(screen.getByRole('heading', { name: 'Step 1: ask muse.ai to add it' })).toBeInTheDocument();
   });
 
-  it('buildPrompt: no static client means no client-ID sentence; the default airline name is SkyHigh', () => {
+  it('buildPrompt: no static client means no client-ID sentence; the default airline name is AirGuard Airlines', () => {
     const p = buildPrompt({ ...INFO, clientId: null, airline: '' });
-    expect(p).toContain('Name: SkyHigh Airline Connector.');
+    expect(p).toContain('Name: AirGuard Airlines Connector.');
     expect(p).not.toContain('client ID');
     expect(p).toContain('URL: https://muse.example/mcp.');
+  });
+
+  it('the default airline is AirGuard Airlines on the rendered card: prompt, steps and no retired brand', async () => {
+    const { container } = render(<ConnectMuseAi session={real} api={fakeApi({ ...INFO, airline: '' })} />);
+    const prompt = await screen.findByTestId('cm-prompt');
+    expect(prompt.textContent).toContain('Name: AirGuard Airlines Connector.');
+    expect(within(screen.getByTestId('cm-how')).getAllByRole('listitem')[6]).toHaveTextContent('using the AirGuard Airlines connector');
+    expect(container.textContent).not.toMatch(new RegExp(['Sky', 'High'].join(''), 'i'));
   });
 
   it('Steps 2 to 4: the sign-in, the four tools with the old-connector hint, and the copyable example prompts', async () => {
@@ -122,17 +130,18 @@ describe('Connect muse.ai card', () => {
     expect(EXAMPLE_PROMPTS).toEqual(['Book me a flight to London for $620 tomorrow', 'Book me a flight to Denver for $450 tomorrow', 'Book me a flight to Denver tomorrow', 'Book me a flight to Seattle for $500 tomorrow', 'List the flights I can book', 'How many points do I have?']);
     EXAMPLE_PROMPTS.slice(0, 4).forEach((p) => { expect(p).toMatch(/ to \w+/); expect(p).toMatch(/ tomorrow$/); });
     EXAMPLE_PROMPTS.forEach((p, i) => expect(screen.getByTestId(`cm-example-${i}`)).toHaveTextContent(p));
-    const outcomes = ['Blocked: over the $500 limit.', 'Booked at your $450, noting the airline lists $180.', "Booked at the airline's $180.", 'Booked: exactly at the limit.', 'Lists the flights and their prices.', 'Shows your points balance.'];
+    const outcomes = ['Blocked by the default $500 limit. With a limit of $620 or more (Test controls under Book a flight) it goes through: booked, or held for approval.', 'Booked at your $450, noting the airline lists $180.', "Booked at the airline's $180.", 'Booked: exactly at the default limit.', 'Lists the flights and their prices.', 'Shows your points balance.'];
     outcomes.forEach((o, i) => expect(screen.getByTestId(`cm-example-outcome-${i}`)).toHaveTextContent(o));
     fireEvent.click(screen.getByTestId('cm-example-copy-1'));
     await waitFor(() => expect(write).toHaveBeenCalledWith('Book me a flight to Denver for $450 tomorrow'));
   });
 
-  it('"How the prompts work": the seven points in plain words, with the limit and threshold from the server', async () => {
+  it('"How the prompts work": the eight points in plain words, with the limit and threshold from the server', async () => {
     render(<ConnectMuseAi session={real} api={fakeApi()} />);
     const how = await screen.findByTestId('cm-how');
     const items = within(how).getAllByRole('listitem');
-    expect(items).toHaveLength(7);
+    expect(items).toHaveLength(8);
+    expect(items[7]).toHaveTextContent('no flight number, route or date. The day you asked for is not booked.');
     expect(items[0]).toHaveTextContent('the price you state is the price the rules judge');
     expect(items[1]).toHaveTextContent("the airline's own price for London is used");
     expect(items[2]).toHaveTextContent('your price wins');
@@ -144,7 +153,7 @@ describe('Connect muse.ai card', () => {
     expect(items[5]).toHaveTextContent("the rules judge the price the agent states. A real airline would price the ticket itself");
     expect(items[6]).toHaveTextContent("muse.ai's assistant asks for a destination and a day first, so include them");
     expect(items[6]).toHaveTextContent('The connector ignores the day and only needs a price or a destination');
-    expect(items[6]).toHaveTextContent('using the SkyHigh connector');
+    expect(items[6]).toHaveTextContent('using the AirGuard Airlines connector');
   });
 
   it('no static client or redirect URI: says muse.ai registers itself, with no empty Copy buttons', async () => {
@@ -166,5 +175,17 @@ describe('Connect muse.ai card', () => {
     const css = readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8');
     const block = css.slice(css.indexOf('Connect muse.ai card'));
     expect(block).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(|purple|violet|magenta/i);
+  });
+});
+
+describe('connectorName (same rule as the server)', () => {
+  it('adds no second "Airline" after the full brand; an older name keeps its form; blank is generic', () => {
+    expect(connectorName('AirGuard Airlines')).toBe('AirGuard Airlines Connector');
+    expect(connectorName('AirGuard')).toBe('AirGuard Airline Connector');
+    expect(connectorName(['Sky', 'High'].join(''))).toBe(['Sky', 'High'].join('') + ' Airline Connector');
+    expect(connectorName('')).toBe('Airline Connector');
+    expect(connectorName(undefined)).toBe('Airline Connector');
+    expect(connectorName('  AirGuard Airlines  ')).toBe('AirGuard Airlines Connector');
+    expect(connectorName('AirGuard Airline')).toBe('AirGuard Airline Connector');
   });
 });

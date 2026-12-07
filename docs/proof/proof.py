@@ -17,6 +17,8 @@ def set_theme(page, t):
 with sync_playwright() as p:
     b = p.chromium.launch(headless=True)
     ctx = b.new_context(viewport={'width': 1100, 'height': 900}, permissions=['clipboard-read', 'clipboard-write'], color_scheme='light')
+    # The Real-or-mock modal would cover the page: pre-dismiss it for both modes on every view (sessionStorage prefixes muse-mode, muse-page-mode, muse-diagram-mode).
+    ctx.add_init_script("for (const k of ['muse-mode','muse-page-mode','muse-diagram-mode']) for (const m of ['mock','real']) sessionStorage.setItem(k+'-seen-'+m,'1');")
     page = ctx.new_page()
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -41,7 +43,7 @@ with sync_playwright() as p:
     set_theme(page, 'dark'); shot(page.locator('[data-testid=scenario-table]'), 'scenarios-mock-dark'); set_theme(page, 'light')
     # a row still runs (same ids, Mock engine)
     page.locator('[data-testid=run-3]').click()
-    page.get_by_role('button', name='Yes, I consent').click(timeout=10000)
+    page.get_by_role('button', name='Face matches (simulated)').click(timeout=10000)  # consent is given with a simulated face check
     page.wait_for_selector('[data-testid=booking-banner]', timeout=10000)
     check('mock: row 3 (London $620 agent) still denied by your rule', 'booking stopped' in page.locator('[data-testid=booking-headline]').inner_text().lower() or page.locator('[data-testid=booking-banner]').get_attribute('data-status') == 'denied', page.locator('[data-testid=booking-banner]').inner_text())
     # chat natural phrases (signed in by the run above)
@@ -74,7 +76,7 @@ with sync_playwright() as p:
         check(f'real/local: {tid} copies {want!r} and shows Copied', got == want and vis, (got, vis))
     page.locator('[data-testid=cm-prompt-copy]').click()
     got = page.evaluate('navigator.clipboard.readText()')
-    check('real/local: prompt copy puts the whole prompt on the clipboard', got.startswith('Set up an MCP connector for me. Name: SkyHigh Airline Connector. URL: http://127.0.0.1:5702/mcp.') and got.endswith('list the tools you got.'), got[:80])
+    check('real/local: prompt copy puts the whole prompt on the clipboard', got.startswith('Set up an MCP connector for me. Name: AirGuard Airlines Connector. URL: http://127.0.0.1:5702/mcp.') and got.endswith('list the tools you got.'), got[:80])
     page.wait_for_timeout(2800)
     check('real/local: Copied goes away', not page.locator('[data-testid=cm-prompt-copy-state]').is_visible())
     # keyboard: tab to the first Copy button and press Space, then Enter on another
@@ -100,10 +102,10 @@ with sync_playwright() as p:
     shot(card, 'connect-real-local-light')
     set_theme(page, 'dark'); shot(card, 'connect-real-local-dark')
     set_theme(page, 'light')
-    # toggle to Mock: card says not enabled
-    page.locator('[data-testid=mode-mock]').click(); page.wait_for_selector('[data-testid=connect-muse-off]')
+    # toggle to Mock (the shared header's Mock/Real select): card says not enabled
+    page.locator('[data-testid=mode-select]').select_option('mock'); page.wait_for_selector('[data-testid=connect-muse-off]')
     check('real->mock toggle: card switches to the not-enabled line', 'not enabled in Mock mode' in page.locator('[data-testid=connect-muse]').inner_text())
-    page.locator('[data-testid=mode-real]').click(); page.wait_for_selector('[data-testid=cm-url-value]')
+    page.locator('[data-testid=mode-select]').select_option('real'); page.wait_for_selector('[data-testid=cm-url-value]')
     check('mock->real toggle: card is back', page.locator('[data-testid=cm-url-value]').is_visible())
 
     # ---- Real, public address ----
